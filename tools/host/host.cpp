@@ -1,0 +1,205 @@
+// VoidGunner PC harness: runs the real game headless, flown by a small autopilot that plays
+// the quests (relays, gates, towing, forks) and dodges, prints the game's event log, and
+// optionally writes frames (PPM) for inspection.
+//   build: tools/host/build.sh
+//   run:   tools/host/vghost <outdir|-> <seconds> [seed] [frameEvery] [runs]
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <string>
+#include "../../src/game/vg_app.h"
+#include "../../src/engine/plat.h"
+#include "../../src/engine/render.h"
+
+static double g_simMs = 0;
+
+namespace plat {
+uint32_t ms() { return (uint32_t)g_simMs; }
+void motor(uint8_t) {}
+void *bigAlloc(size_t b) { return calloc(1, b); }
+bool loadImage(const char *, const uint8_t *, uint32_t, uint16_t *dst, int w, int h) {
+  if (dst) memset(dst, 0, (size_t)w * h * 2);
+  return true;
+}
+bool loadBlob(const char *, void *, size_t) { return false; }
+void saveBlob(const char *, const void *, size_t) {}
+void setVolume(uint8_t) {}
+void setScreenFlip(bool) {}
+}  // namespace plat
+
+static void writePPM(const char *path, const uint16_t *fb) {
+  FILE *f = fopen(path, "wb");
+  if (!f) return;
+  fprintf(f, "P6\n%d %d\n255\n", SCR_W, SCR_H);
+  for (int i = 0; i < SCR_W * SCR_H; i++) {
+    uint16_t c = fb[i];
+    unsigned char rgb[3] = {(unsigned char)(((c >> 11) & 31) * 255 / 31), (unsigned char)(((c >> 5) & 63) * 255 / 63),
+                            (unsigned char)((c & 31) * 255 / 31)};
+    fwrite(rgb, 1, 3, f);
+  }
+  fclose(f);
+}
+
+static void logLine(const char *s) { printf("%s\n", s); }
+
+// ---------------------------------------------------------------- autopilot
+struct Bot {
+  float tx = 160, ty = 190;
+  int forkPref = 0;
+  bool noDodge = getenv("VG_NODODGE") != nullptr;   // a clumsy pilot: exercises death/restart
+  void decide(const GameSnap &s, RawInput &in, double t) {
+    const Ship &sh = s.ship;
+    tx = 160; ty = 188;
+    // default: sit under the nearest threat
+    float best = 1e9f;
+    for (int i = 0; i < s.nEnemy; i++) {
+      const Enemy &e = s.enemies[i];
+      if (e.y < 0 || e.y > sh.y - 20) continue;
+      float d = fabsf(e.x - sh.x) + (e.world ? 60 : 0);
+      if (d < best) { best = d; tx = e.x; }
+    }
+    if (s.bossIdx >= 0) {
+      const Enemy &b = s.enemies[s.bossIdx];
+      tx = b.x;
+      for (int k = 0; k < s.nParts; k++) if (s.parts[k].alive) { tx = b.x + s.parts[k].ox; break; }
+    }
+    // pickups worth a detour
+    for (int i = 0; i < s.nPickup; i++) {
+      const Pickup &p = s.pickups[i];
+      if (p.y < 70 || p.cooldown > 0) continue;
+      if (fabsf(p.x - sh.x) < 90) { tx = p.x; ty = fmaxf(120.f, p.y); break; }
+    }
+    // quests
+    const Quest &q = s.quest;
+    if (q.active && q.result == OUT_NONE) {
+      switch (q.kind) {
+        case Q_RELAY:
+          for (int i = 0; i < q.n; i++) if (q.nodes[i].type == QN_RELAY && q.nodes[i].state == QS_CUED && q.nodes[i].y > -10) { tx = q.nodes[i].x; ty = 190; }
+          break;
+        case Q_GATES:
+          for (int i = 0; i < q.n; i++) if (q.nodes[i].aux && q.nodes[i].y > -30) { tx = q.nodes[i].x; ty = 190; break; }
+          break;
+        case Q_JUMPSTART:
+        case Q_TOW: {
+          if (sh.towing >= 0) {
+            float bd = 1e9f;
+            for (int i = 0; i < q.n; i++) {
+              if (q.nodes[i].type != QN_RECEPT || q.nodes[i].state == QS_DONE) continue;
+              float d = fabsf(q.nodes[i].x - sh.x) + fabsf(q.nodes[i].y - sh.y);
+              if (d < bd) { bd = d; tx = q.nodes[i].x; ty = q.nodes[i].y - 20; }
+            }
+          } else {
+            for (int i = 0; i < q.n; i++)
+              if ((q.nodes[i].type == QN_CELL || q.nodes[i].type == QN_POD) && q.nodes[i].state == QS_IDLE) { tx = q.nodes[i].x; ty = q.nodes[i].y - 10; break; }
+          }
+          break;
+        }
+        case Q_FORK: {
+          const QNode &v = q.nodes[forkPref % 2];
+          if (v.y > 40) { tx = v.x; ty = v.y; }
+          break;
+        }
+        default: break;
+      }
+    }
+    if (q.active && q.kind == Q_JUMPSTART && q.result == OUT_SUCCESS && ((int)t % 2)) { tx = q.nodes[0].x; ty = q.nodes[0].y; }
+    // dodge: push away from bullets heading for the core
+    float px = 0, py = 0;
+    for (int i = 0; i < s.nProj && !noDodge; i++) {
+      const Projectile &p = s.projs[i];
+      if (p.owner != PO_ENEMY) continue;
+      for (float la = 0.f; la <= 0.4f; la += 0.1f) {
+        float fx = p.x + p.vx * la, fy = p.y + p.vy * la;
+        float dx = sh.x - fx, dy = sh.y - fy, d2 = dx * dx + dy * dy;
+        if (d2 < 22 * 22) { float d = sqrtf(d2) + 1; px += dx / d * (30 - d); py += dy / d * (30 - d) * 0.4f; break; }
+      }
+    }
+    // a volatile pod wants a gentle pull
+    if (sh.towing >= 0 && q.kind == Q_TOW) {
+      float dx = tx - sh.x, dy = ty - sh.y, d = sqrtf(dx * dx + dy * dy);
+      if (d > 3) { tx = sh.x + dx / d * 3; ty = sh.y + dy / d * 3; }
+    }
+    tx = fminf(fmaxf(tx + px * 1.6f, 16.f), 304.f);
+    ty = fminf(fmaxf(ty + py, 40.f), 220.f);
+    in.n = 1; in.t[0].down = true;
+    in.t[0].x = (int16_t)tx; in.t[0].y = (int16_t)(ty + 26);
+    in.btnA = sh.overdrive >= 1.f;
+    int near = 0;
+    for (int i = 0; i < s.nProj; i++) if (s.projs[i].owner == PO_ENEMY && fabsf(s.projs[i].x - sh.x) + fabsf(s.projs[i].y - sh.y) < 50) near++;
+    in.btnC = sh.bombs > 0 && (near >= 5 || (sh.hull <= 2 && near >= 2));
+  }
+};
+
+int main(int argc, char **argv) {
+  const char *outdir = argc > 1 ? argv[1] : "-";
+  double seconds = argc > 2 ? atof(argv[2]) : 60.0;
+  uint32_t seed = argc > 3 ? (uint32_t)strtoul(argv[3], 0, 0) : 1;
+  int frameEvery = argc > 4 ? atoi(argv[4]) : 15;
+  int runs = argc > 5 ? atoi(argv[5]) : 1;
+  bool frames = strcmp(outdir, "-") != 0;
+  double framesFrom = getenv("VG_FRAMES_FROM") ? atof(getenv("VG_FRAMES_FROM")) : 0.0;   // skip ahead before dumping
+  if (frames) { char cmd[512]; snprintf(cmd, sizeof(cmd), "mkdir -p %s", outdir); if (system(cmd)) {} }
+
+  static VgApp app;
+  static VgRenderer renderer;
+  static GameSnap snap;
+  app.init();
+  app.game.runSeed = seed;
+  app.game.logCb = logLine;
+
+  uint16_t *fb = (uint16_t *)calloc(SCR_W * SCR_H, 2);
+  const float simDt = 1.0f / 120.0f, rendDt = 1.0f / 30.0f;
+  int frame = 0, written = 0, runsDone = 0;
+  double acc = 0;
+  Bot bot;
+  uint32_t bestScore = 0;
+  unsigned totalSectors = 0;
+  VgScene prevScene = VG_PLAY;
+
+  // launch
+  { RawInput in; in.btnA = true; app.input(in); in.btnA = false; app.input(in); }
+  for (double t = 0; t < seconds; t += simDt) {
+    g_simMs = t * 1000.0;
+    app.snapshot(snap);
+    RawInput in;
+    if (snap.scene == VG_PLAY) bot.decide(snap, in, t);
+    else if (snap.scene == VG_OVER) {
+      if (prevScene != VG_OVER) {
+        if (snap.score > bestScore) bestScore = snap.score;
+        totalSectors += snap.stats.sectors;
+        runsDone++;
+        if (runsDone >= runs) break;
+      }
+      static int k = 0;
+      in.btnB = (k++ % 20) < 10;   // tap through to title, then start again
+      bot.forkPref++;
+    } else if (snap.scene == VG_TITLE) { in.btnA = ((int)(t * 10) % 2) == 0; }
+    prevScene = snap.scene;
+    app.input(in);
+    app.step(simDt);
+    acc += simDt;
+    if (acc >= rendDt) {
+      acc -= rendDt;
+      if (frames && (frame % frameEvery) == 0 && t >= framesFrom) {
+        app.snapshot(snap);
+        renderer.begin(snap, rendDt * frameEvery);
+        for (int y = 0; y < SCR_H; y += 40) {
+          Surface sf; sf.px = fb + y * SCR_W; sf.y0 = y; sf.h = 40;
+          renderer.strip(sf, snap);
+        }
+        char path[512];
+        snprintf(path, sizeof(path), "%s/f_%05d.ppm", outdir, frame);
+        writePPM(path, fb);
+        written++;
+      }
+      frame++;
+    }
+  }
+  app.snapshot(snap);
+  if (snap.scene == VG_PLAY) { totalSectors += snap.stats.sectors; if (snap.score > bestScore) bestScore = snap.score; }
+  printf("SUMMARY t=%.0fs runs_finished=%d best=%u sectors_total=%u stage=%d hull=%.1f/%.0f frames=%d\n", seconds, runsDone,
+         (unsigned)bestScore, totalSectors, snap.ship.stage + 1, snap.ship.hull, snap.ship.hullMax, written);
+  free(fb);
+  return 0;
+}
