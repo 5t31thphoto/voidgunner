@@ -156,7 +156,11 @@ void loop() {
     sf.h = h;
     memset(sf.px, 0, (size_t)SCR_W * h * 2);
     renderer.strip(sf, snap);
-    M5.Display.pushImageDMA(0, y, SCR_W, h, sf.px);
+    // the renderer works in native RGB565; the panel wants byte-swapped, so swap the
+    // strip in place and push it as swap565_t (same as the other Mantis builds)
+    int n = SCR_W * h;
+    for (int k = 0; k < n; k++) sf.px[k] = __builtin_bswap16(sf.px[k]);
+    M5.Display.pushImageDMA(0, y, SCR_W, h, (const lgfx::swap565_t *)sf.px);
     bufIdx ^= 1;
   }
 

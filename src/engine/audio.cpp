@@ -54,6 +54,19 @@ static const float MD_LEGS[][3]      = {{900, 0.015f, 0.20f}};
 static const float MD_BUZZ[][3]      = {{110, 0.500f, 0.50f}, {220, 0.450f, 0.35f}, {330, 0.400f, 0.25f}, {440, 0.350f, 0.15f}};
 #define N(arr) (int)(sizeof(arr) / sizeof(arr[0]))
 
+// ---- VoidGunner sci-fi voices (driven through glide: modes sweep pitch for pews/booms) ----
+static const float MD_VG_ZAP[][3]    = {{1500, 0.030f, 1.0f}, {2400, 0.020f, 0.5f}};   // player pulse
+static const float MD_VG_ZAPLO[][3]  = {{520, 0.045f, 1.0f}, {900, 0.025f, 0.5f}};     // rail / charged
+static const float MD_VG_SPIT[][3]   = {{750, 0.030f, 1.0f}, {1400, 0.020f, 0.6f}};    // scatter
+static const float MD_VG_BOOM[][3]   = {{66, 0.26f, 1.0f}, {128, 0.16f, 0.5f}, {250, 0.09f, 0.2f}};
+static const float MD_VG_BOOMB[][3]  = {{40, 0.40f, 1.0f}, {88, 0.22f, 0.5f}, {165, 0.12f, 0.2f}};
+static const float MD_VG_CRACKLE[][3]= {{320, 0.08f, 1.0f}, {760, 0.05f, 0.4f}};       // small kill
+static const float MD_VG_CLANK[][3]  = {{460, 0.05f, 1.0f}, {950, 0.03f, 0.5f}, {1700, 0.02f, 0.2f}};
+static const float MD_VG_SHIMMER[][3]= {{1800, 0.05f, 1.0f}, {2600, 0.04f, 0.6f}, {3500, 0.03f, 0.3f}};
+static const float MD_VG_POWDN[][3]  = {{640, 0.12f, 1.0f}, {300, 0.08f, 0.5f}};       // power-down
+static const float MD_VG_WHOOSH[][3] = {{210, 0.12f, 1.0f}, {360, 0.08f, 0.4f}};       // warp / launch
+static const float MD_VG_WIRE[][3]   = {{1200, 0.025f, 1.0f}};                         // tether
+
 // ------------------------------------------------------------------------------------------
 // Jingles: each table has its own composed set, played on its own instrument.
 // {semitone from the table's root, step}; 127 ends a phrase. Order: start, short, award,
@@ -244,6 +257,39 @@ void Synth::start(const SndEvent &e) {
   if (a <= 0.001f) return;
   uint32_t d = (uint32_t)e.delayMs * rate / 1000;
   uint32_t ms = (uint32_t)rate / 1000;
+  // VoidGunner: space combat SFX override the pinball voices for the events the game uses.
+  // (glide < 1 = falling "pew", > 1 = rising sweep; big contactMs + low lpHz = explosion roar)
+  bool vg = true;
+  switch (e.id) {
+    case S_POP:     hit(MD_VG_ZAP, N(MD_VG_ZAP), a * 0.7f, 2.0f, 0, d, 0.975f); break;
+    case S_METAL:   hit(MD_VG_ZAPLO, N(MD_VG_ZAPLO), a * 0.9f, 3.0f, 2600, d, 0.965f); break;
+    case S_CUSHION: hit(MD_VG_SPIT, N(MD_VG_SPIT), a, 4.0f, 3200, d, 0.955f); break;
+    case S_LAUNCH:  hit(MD_VG_WHOOSH, N(MD_VG_WHOOSH), a * 0.9f, 6.0f, 2600, d, 1.03f);
+                    hit(MD_VG_ZAPLO, N(MD_VG_ZAPLO), a * 0.5f, 2.0f, 0, d + 4 * ms, 0.97f); break;
+    case S_CLACK:   hit(MD_VG_CRACKLE, N(MD_VG_CRACKLE), a, 6.0f, 1600, d, 0.95f); break;
+    case S_KICKOUT: hit(MD_VG_ZAP, N(MD_VG_ZAP), a * 0.7f, 2.0f, 0, d, 0.94f); break;
+    case S_DROP:    hit(MD_VG_CLANK, N(MD_VG_CLANK), a, 2.5f, 0, d, 0.96f);
+                    hit(MD_VG_BOOM, N(MD_VG_BOOM), a * 0.5f, 7.0f, 700, d); break;
+    case S_NUDGE:   hit(MD_VG_BOOM, N(MD_VG_BOOM), a, 14.0f, 520, d, 0.992f); break;
+    case S_KNOCKER: hit(MD_VG_BOOMB, N(MD_VG_BOOMB), a, 20.0f, 420, d, 0.99f);
+                    hit(MD_VG_CRACKLE, N(MD_VG_CRACKLE), a * 0.6f, 4.0f, 1200, d); break;
+    case S_RUBBER:  hit(MD_VG_SHIMMER, N(MD_VG_SHIMMER), a * 0.8f, 2.0f, 0, d, 1.02f); break;
+    case S_DRAIN:   hit(MD_VG_POWDN, N(MD_VG_POWDN), a, 8.0f, 2000, d, 0.90f); break;
+    case S_TARGET:  hit(MD_VG_SHIMMER, N(MD_VG_SHIMMER), a, 1.5f, 0, d, 1.04f); note(24, 0.12f * a, d + 4 * ms, 0.4f); break;
+    case S_GATE:    hit(MD_VG_WIRE, N(MD_VG_WIRE), a * 0.7f, 1.5f, 0, d, 0.93f); break;
+    case S_FLIP_UP: hit(MD_VG_WIRE, N(MD_VG_WIRE), a * 0.7f, 5.0f, 1800, d, 1.04f); break;
+    case S_TILT: {  // alarm: two harsh falling tones
+      hit(MD_VG_ZAPLO, N(MD_VG_ZAPLO), a * 0.7f, 10.0f, 1400, d, 0.985f);
+      hit(MD_VG_ZAPLO, N(MD_VG_ZAPLO), a * 0.7f, 10.0f, 1400, d + 120 * ms, 0.985f);
+      break;
+    }
+    case S_WARP:    // rising sweep into a whoosh
+      hit(MD_VG_WHOOSH, N(MD_VG_WHOOSH), a * 0.9f, 10.0f, 2400, d, 1.05f);
+      for (int k = 0; k < 6; k++) note(k * 3.f, 0.08f * a, d + (uint32_t)k * 26 * ms, 0.3f);
+      vg = false; break;   // (fall through for nothing extra, just skip pinball S_WARP)
+    default: vg = false; break;
+  }
+  if (vg || e.id == S_WARP) return;
   switch (e.id) {
     case S_WOOD: hit(MD_WOODKNOCK, N(MD_WOODKNOCK), a * 0.8f, 1.0f, 2600, d); body(a * 0.7f, d); break;
     case S_RUBBER: hit(MD_RUBTHUP, N(MD_RUBTHUP), a, 3.5f, 900, d, 0.985f); body(a * 0.5f, d); break;
