@@ -230,6 +230,11 @@ void Synth::body(float amp, uint32_t dly) {
 void Synth::note(float semi, float amp, uint32_t dly, float ringScale) {
   float hz = 261.63f * powf(2.0f, (semi + table.key) / 12.0f);
   if (hz > rate * 0.4f) return;
+  if (chipNotes) {   // arcade chime: square-ish lead, quick decay
+    Voice *c = chipv(1, hz, hz, 150.0f * ringScale, amp * 0.85f, dly, 0.25f, 0.55f, 0.012f, 6.0f);
+    (void)c;
+    return;
+  }
   Voice *vc = alloc();
   vc->active = true; vc->gain = 1; vc->delay = dly;
   vc->toneAmp = amp;
@@ -240,6 +245,37 @@ void Synth::note(float semi, float amp, uint32_t dly, float ringScale) {
     vc->bellDecay = expf(-1.0f / (table.bellDecay * rate));
     vc->bellInc = hz * table.bellRatio / rate;
   }
+}
+
+Synth::Voice *Synth::chipv(uint8_t type, float hz0, float hz1, float durMs, float amp, uint32_t dly,
+                           float duty, float lp, float vib, float vibHz) {
+  Voice *vc = alloc();
+  vc->active = true; vc->gain = 1; vc->delay = dly;
+  vc->chip = type;
+  uint32_t n = (uint32_t)(durMs * 0.001f * rate);
+  if (n < 8) n = 8;
+  vc->cLen = n;
+  vc->cAtk = (uint32_t)(0.0015f * rate) + 1;
+  float lo = hz0 < hz1 ? hz0 : hz1, hi = hz0 < hz1 ? hz1 : hz0;
+  float cap = rate * 0.45f;
+  if (hi > cap) hi = cap;
+  vc->cInc = fminf(hz0, cap) / rate;
+  vc->cIncLo = lo / rate; vc->cIncHi = hi / rate;
+  vc->cIncMul = powf(fmaxf(hz1, 1.0f) / fmaxf(hz0, 1.0f), 1.0f / n);
+  vc->cDuty = duty; vc->cLp = lp; vc->cY = 0;
+  vc->cVol = amp;
+  vc->cVolMul = powf(0.02f, 1.0f / n);   // ~-34 dB by the end: punchy arcade decay
+  vc->cVib = vib; vc->cVibInc = vibHz / rate; vc->cVibPh = 0;
+  vc->lfsr = 0x4A3Fu;
+  return vc;
+}
+
+void Synth::chipArp(Voice *vc, const int8_t *semis, int n, float stepMs) {
+  if (!vc || n <= 0) return;
+  vc->arpN = (uint8_t)(n > 4 ? 4 : n);
+  for (int i = 0; i < vc->arpN; i++) vc->arp[i] = semis[i];
+  vc->arpBase = vc->cInc; vc->arpPos = 0; vc->arpT = 0;
+  vc->arpStep = (uint32_t)(stepMs * 0.001f * rate) + 1;
 }
 
 void Synth::jingle(int which, float amp, uint32_t dly) {
@@ -257,39 +293,78 @@ void Synth::start(const SndEvent &e) {
   if (a <= 0.001f) return;
   uint32_t d = (uint32_t)e.delayMs * rate / 1000;
   uint32_t ms = (uint32_t)rate / 1000;
-  // VoidGunner: space combat SFX override the pinball voices for the events the game uses.
-  // (glide < 1 = falling "pew", > 1 = rising sweep; big contactMs + low lpHz = explosion roar)
+  // VoidGunner: 90s arcade space SFX on chip voices (pulse / triangle / LFSR noise, swept).
+  // These replace the pinball voices for every event the game uses.
   bool vg = true;
+  Voice *cv;
   switch (e.id) {
-    case S_POP:     hit(MD_VG_ZAP, N(MD_VG_ZAP), a * 0.7f, 2.0f, 0, d, 0.975f); break;
-    case S_METAL:   hit(MD_VG_ZAPLO, N(MD_VG_ZAPLO), a * 0.9f, 3.0f, 2600, d, 0.965f); break;
-    case S_CUSHION: hit(MD_VG_SPIT, N(MD_VG_SPIT), a, 4.0f, 3200, d, 0.955f); break;
-    case S_LAUNCH:  hit(MD_VG_WHOOSH, N(MD_VG_WHOOSH), a * 0.9f, 6.0f, 2600, d, 1.03f);
-                    hit(MD_VG_ZAPLO, N(MD_VG_ZAPLO), a * 0.5f, 2.0f, 0, d + 4 * ms, 0.97f); break;
-    case S_CLACK:   hit(MD_VG_CRACKLE, N(MD_VG_CRACKLE), a, 6.0f, 1600, d, 0.95f); break;
-    case S_KICKOUT: hit(MD_VG_ZAP, N(MD_VG_ZAP), a * 0.7f, 2.0f, 0, d, 0.94f); break;
-    case S_DROP:    hit(MD_VG_CLANK, N(MD_VG_CLANK), a, 2.5f, 0, d, 0.96f);
-                    hit(MD_VG_BOOM, N(MD_VG_BOOM), a * 0.5f, 7.0f, 700, d); break;
-    case S_NUDGE:   hit(MD_VG_BOOM, N(MD_VG_BOOM), a, 14.0f, 520, d, 0.992f); break;
-    case S_KNOCKER: hit(MD_VG_BOOMB, N(MD_VG_BOOMB), a, 20.0f, 420, d, 0.99f);
-                    hit(MD_VG_CRACKLE, N(MD_VG_CRACKLE), a * 0.6f, 4.0f, 1200, d); break;
-    case S_RUBBER:  hit(MD_VG_SHIMMER, N(MD_VG_SHIMMER), a * 0.8f, 2.0f, 0, d, 1.02f); break;
-    case S_DRAIN:   hit(MD_VG_POWDN, N(MD_VG_POWDN), a, 8.0f, 2000, d, 0.90f); break;
-    case S_TARGET:  hit(MD_VG_SHIMMER, N(MD_VG_SHIMMER), a, 1.5f, 0, d, 1.04f); note(24, 0.12f * a, d + 4 * ms, 0.4f); break;
-    case S_GATE:    hit(MD_VG_WIRE, N(MD_VG_WIRE), a * 0.7f, 1.5f, 0, d, 0.93f); break;
-    case S_FLIP_UP: hit(MD_VG_WIRE, N(MD_VG_WIRE), a * 0.7f, 5.0f, 1800, d, 1.04f); break;
-    case S_TILT: {  // alarm: two harsh falling tones
-      hit(MD_VG_ZAPLO, N(MD_VG_ZAPLO), a * 0.7f, 10.0f, 1400, d, 0.985f);
-      hit(MD_VG_ZAPLO, N(MD_VG_ZAPLO), a * 0.7f, 10.0f, 1400, d + 120 * ms, 0.985f);
-      break;
+    case S_POP:       // hull gun: soft, short blip (it fires constantly)
+      chipv(1, 1500, 760, 34, 0.11f * a, d, 0.25f, 0.5f); break;
+    case S_METAL:     // rail lance: descending "pyooo" laser
+      chipv(1, 2600, 170, 170, 0.26f * a, d, 0.5f, 0.6f, 0.02f, 30);
+      chipv(3, 9000, 4000, 30, 0.10f * a, d); break;
+    case S_CUSHION:   // scatter: hissing spread
+      chipv(3, 7000, 2200, 70, 0.14f * a, d, 0.5f, 0.5f);
+      chipv(1, 1000, 420, 60, 0.10f * a, d, 0.125f, 0.5f); break;
+    case S_LAUNCH:    // homing missile: rising fsshh + thump
+      chipv(3, 900, 3600, 190, 0.16f * a, d, 0.5f, 0.45f);
+      chipv(2, 140, 260, 160, 0.20f * a, d); break;
+    case S_CLACK:     // small kill: crunchy pop
+      chipv(3, 3200, 260, 230, 0.30f * a, d, 0.5f, 0.55f);
+      chipv(1, 320, 60, 130, 0.16f * a, d, 0.5f, 0.4f); break;
+    case S_NUDGE:     // big kill / ship lost: long rumbling blast
+      chipv(3, 2000, 70, 780, 0.42f * a, d, 0.5f, 0.45f);
+      chipv(2, 120, 32, 650, 0.40f * a, d); break;
+    case S_KNOCKER:   // bomb: screen-clearing roar
+      chipv(3, 1500, 40, 1200, 0.50f * a, d, 0.5f, 0.4f);
+      chipv(2, 96, 28, 1100, 0.45f * a, d);
+      chipv(1, 60, 30, 600, 0.18f * a, d, 0.5f, 0.3f); break;
+    case S_DROP:      // boss clamp blown off: metallic crash
+      chipv(4, 2400, 260, 340, 0.30f * a, d, 0.5f, 0.6f);
+      chipv(1, 900, 90, 260, 0.20f * a, d, 0.5f, 0.5f); break;
+    case S_KICKOUT:   // module ejected: falling bleep
+      chipv(1, 1500, 380, 120, 0.18f * a, d, 0.25f, 0.6f); break;
+    case S_RUBBER:    // shield absorbs: warbling shimmer
+      chipv(2, 900, 1500, 220, 0.30f * a, d, 0.5f, 1.0f, 0.06f, 28);
+      chipv(4, 6000, 3000, 80, 0.06f * a, d); break;
+    case S_DRAIN:     // hull hit / failure: harsh buzz-down
+      chipv(3, 2600, 380, 260, 0.30f * a, d, 0.5f, 0.6f);
+      chipv(1, 420, 70, 320, 0.22f * a, d, 0.5f, 0.6f, 0.05f, 22); break;
+    case S_TILT: {    // alarm: two-tone klaxon
+      static const int8_t K[2] = {0, -5};
+      cv = chipv(1, 880, 880, 420, 0.18f * a, d, 0.5f, 0.6f);
+      chipArp(cv, K, 2, 105); break;
     }
-    case S_WARP:    // rising sweep into a whoosh
-      hit(MD_VG_WHOOSH, N(MD_VG_WHOOSH), a * 0.9f, 10.0f, 2400, d, 1.05f);
-      for (int k = 0; k < 6; k++) note(k * 3.f, 0.08f * a, d + (uint32_t)k * 26 * ms, 0.3f);
-      vg = false; break;   // (fall through for nothing extra, just skip pinball S_WARP)
+    case S_ALARM: {
+      static const int8_t K[2] = {0, -7};
+      cv = chipv(1, 990, 990, 700, 0.18f * a, d, 0.5f, 0.6f);
+      chipArp(cv, K, 2, 140); break;
+    }
+    case S_TARGET: {  // bomb pickup: rising arpeggio
+      static const int8_t A[4] = {0, 4, 7, 12};
+      cv = chipv(1, 660, 660, 200, 0.18f * a, d, 0.25f, 0.6f);
+      chipArp(cv, A, 4, 45); break;
+    }
+    case S_UI_OK: {   // module mounted / repaired: power-up arpeggio
+      static const int8_t A[4] = {0, 7, 12, 19};
+      cv = chipv(1, 520, 520, 230, 0.20f * a, d, 0.25f, 0.6f);
+      chipArp(cv, A, 4, 50); break;
+    }
+    case S_STEP:      // quest / xp progress: a pitched blip (param = semitones)
+      { float hz = 261.63f * powf(2.0f, e.param / 12.0f); chipv(1, hz, hz * 1.02f, 110, 0.16f * a, d, 0.25f, 0.6f, 0.01f, 8); }
+      break;
+    case S_GATE:      // tether snaps / ring missed: zip-down
+      chipv(4, 5000, 900, 60, 0.12f * a, d);
+      chipv(1, 1300, 300, 80, 0.14f * a, d, 0.25f, 0.6f); break;
+    case S_FLIP_UP:   // tractor locks on: rising wobble
+      chipv(1, 280, 1300, 170, 0.18f * a, d, 0.5f, 0.6f, 0.04f, 24); break;
+    case S_WARP:      // jump: long rising sweep through noise
+      chipv(1, 140, 2800, 950, 0.22f * a, d, 0.5f, 0.55f, 0.03f, 14);
+      chipv(3, 400, 7000, 1000, 0.18f * a, d, 0.5f, 0.5f);
+      chipv(2, 70, 220, 900, 0.30f * a, d); break;
     default: vg = false; break;
   }
-  if (vg || e.id == S_WARP) return;
+  if (vg) return;
   switch (e.id) {
     case S_WOOD: hit(MD_WOODKNOCK, N(MD_WOODKNOCK), a * 0.8f, 1.0f, 2600, d); body(a * 0.7f, d); break;
     case S_RUBBER: hit(MD_RUBTHUP, N(MD_RUBTHUP), a, 3.5f, 900, d, 0.985f); body(a * 0.5f, d); break;
@@ -452,7 +527,13 @@ void Synth::render(int16_t *out, int n) {
         vc.burst--;
       }
       if (vc.glide != 1.0f && vc.glide > 0 && (vc.age & 15) == 0) {
-        for (int m = 0; m < vc.nm; m++) { vc.m[m].w *= vc.glide; vc.m[m].a1 = 2.0f * vc.m[m].r * cosf(vc.m[m].w); }
+        // a resonator swept past ~Nyquist (or toward DC) with stepped coefficients pumps energy in
+        // and blows up: stop the glide at safe limits instead
+        for (int m = 0; m < vc.nm; m++) {
+          float w = vc.m[m].w * vc.glide;
+          if (w > 2.2f || w < 0.004f) { vc.glide = 1.0f; break; }
+          vc.m[m].w = w; vc.m[m].a1 = 2.0f * vc.m[m].r * cosf(w);
+        }
       }
       for (int m = 0; m < vc.nm; m++) {
         Mode &md = vc.m[m];
@@ -474,12 +555,43 @@ void Synth::render(int16_t *out, int n) {
           vc.bellAmp *= vc.bellDecay;
         }
       }
+      if (vc.chip) {
+        if (vc.arpN && ++vc.arpT >= vc.arpStep) {
+          vc.arpT = 0; vc.arpPos = (uint8_t)((vc.arpPos + 1) % vc.arpN);
+          vc.cInc = vc.arpBase * powf(2.0f, vc.arp[vc.arpPos] / 12.0f);
+        }
+        float inc = vc.cInc;
+        if (vc.cVib > 0) { vc.cVibPh += vc.cVibInc; if (vc.cVibPh >= 1) vc.cVibPh -= 1; inc *= 1.0f + vc.cVib * (vc.cVibPh < 0.5f ? 4.0f * vc.cVibPh - 1.0f : 3.0f - 4.0f * vc.cVibPh); }
+        float x;
+        if (vc.chip >= 3) {
+          vc.cPh += inc;
+          if (vc.cPh >= 1.0f) {
+            vc.cPh -= (float)(int)vc.cPh;
+            uint16_t bit = (uint16_t)((vc.lfsr ^ (vc.lfsr >> 1)) & 1);
+            vc.lfsr = (uint16_t)((vc.lfsr >> 1) | (bit << 14));
+            if (vc.chip == 4) vc.lfsr = (uint16_t)((vc.lfsr & ~(1u << 6)) | (bit << 6));   // short loop = metallic
+          }
+          x = (vc.lfsr & 1) ? 1.0f : -1.0f;
+        } else {
+          vc.cPh += inc;
+          if (vc.cPh >= 1.0f) vc.cPh -= 1.0f;
+          x = vc.chip == 1 ? (vc.cPh < vc.cDuty ? 1.0f : -1.0f) : (vc.cPh < 0.5f ? 4.0f * vc.cPh - 1.0f : 3.0f - 4.0f * vc.cPh);
+        }
+        vc.cY += (x - vc.cY) * vc.cLp;
+        float env = vc.age < vc.cAtk ? (float)vc.age / vc.cAtk : 1.0f;
+        vs += vc.cY * vc.cVol * env;
+        vc.cVol *= vc.cVolMul;
+        if (!vc.arpN) { vc.cInc *= vc.cIncMul; if (vc.cInc < vc.cIncLo) vc.cInc = vc.cIncLo; if (vc.cInc > vc.cIncHi) vc.cInc = vc.cIncHi; }
+        if (vc.cLen) vc.cLen--;
+        if (vc.cLen == 0 || vc.cVol < 0.0004f) { vc.chip = 0; if (!vc.nm && vc.toneAmp <= 0.0005f) vc.active = false; }
+      }
+      if (!(vs > -64.0f && vs < 64.0f)) { vc.active = false; continue; }   // never let a NaN/Inf voice live
       s += vs * vc.gain;
       vc.age++;
       if ((vc.age & 255) == 0 && !vc.repLeft && !vc.burst) {
         float en = fabsf(vc.toneAmp);
         for (int m = 0; m < vc.nm; m++) en += fabsf(vc.m[m].y1) + fabsf(vc.m[m].y2);
-        if (en < 0.0008f) vc.active = false;
+        if (en < 0.0008f && !vc.chip) vc.active = false;
       }
     }
     // ---- rolling ----
@@ -509,7 +621,9 @@ void Synth::render(int16_t *out, int n) {
       }
     }
 
-    // DC block + soft clip
+    // DC block + soft clip (a poisoned state would silence the speaker until reboot: reset it)
+    if (!(s > -1e4f && s < 1e4f)) s = 0;
+    if (!(dcZ > -1e4f && dcZ < 1e4f)) dcZ = 0;
     float y = s - dcZ;
     dcZ += y * 0.0015f;
     y *= master * 2.0f;

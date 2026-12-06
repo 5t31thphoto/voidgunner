@@ -19,9 +19,9 @@ enum SpriteId : uint16_t {
   SPR_CORE_CELL = 7,
   SPR_DRONE_SALV = 8,
   SPR_EBEAM = 9,
-  SPR_EBOLT_G = 10,
+  SPR_EBOLT_M = 10,
   SPR_EBOLT_P = 11,
-  SPR_EORB_G = 12,
+  SPR_EORB_M = 12,
   SPR_EORB_P = 13,
   SPR_EORB_V = 14,
   SPR_ESCORT_A = 15,
@@ -116,9 +116,9 @@ static const SpriteRec SPRITES[SPR_COUNT] = {
   {194, 290, 9, 14, 4, 7},  // core_cell
   {67, 290, 14, 15, 7, 7},  // drone_salv
   {233, 270, 3, 18, 1, 9},  // ebeam
-  {139, 307, 3, 11, 1, 5},  // ebolt_g
+  {139, 307, 3, 11, 1, 5},  // ebolt_m
   {251, 307, 2, 7, 1, 3},  // ebolt_p
-  {242, 307, 8, 8, 4, 4},  // eorb_g
+  {242, 307, 8, 8, 4, 4},  // eorb_m
   {1, 321, 8, 8, 4, 4},  // eorb_p
   {223, 307, 8, 9, 4, 4},  // eorb_v
   {82, 290, 13, 15, 6, 7},  // escort_a

@@ -24,6 +24,8 @@ void Game::beginWarp(uint8_t biome) {
   scroll.state = SC_WARP; scroll.t = 0;
   dir.pendingBiome = biome;
   sound(S_WARP, 0.7f);
+  static const char *BT[BI_COUNT] = {"ENTERING THE DRIFT", "ENTERING PLUM REACH", "ENTERING THE HIVE"};
+  toast(BT[biome], TC_ROUTE, 2.4f);
   rumble(0.6f);
   log("scroll: WARP -> %s", BI_NAME[biome]);
 }
@@ -76,6 +78,7 @@ uint8_t Game::pickWeighted(const uint8_t *opts, const float *w, int n) {
 }
 
 void Game::planSector() {
+  lastStand = true;   // CORE OVERLOAD recharges every sector
   const int16_t *T = dir.tags;
   uint8_t b = dir.biome;
   dir.qLen = 0; dir.qPos = 0;
@@ -165,6 +168,7 @@ void Game::startChunk(uint8_t ck) {
       for (int s = 0; s < 3; s++) { spawnPickup(rng.range(60, 260), -40.f - s * 30, PU_CREDIT); q++; }
       spawnPickup(160, -60, PU_MODULE, (uint8_t)(1 + rng.next() % (MOD_COUNT - 1)), 2);
       sound(S_JINGLE_AWARD, 0.5f);
+      toast("HIDDEN VAULT", TC_GOOD);
       break;
     }
     default: break;
@@ -235,6 +239,7 @@ void Game::spawnWave() {
   if (heat >= 2 && rng.f01() < 0.06f * heat) {
     for (int s = 0; s < 2; s++) spawnEnemy(EK_BOUNTY, s ? 250.f : 70.f, -20.f - s * 30);
     log("bounty hunters (heat %d)", heat);
+    if (firstTimes(23, 2)) toast("BOUNTY HUNTERS", TC_DANGER);
     dir.waves++;
     return;
   }

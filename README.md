@@ -20,8 +20,12 @@ text logs. You read everything off the ship and the world.
 - **Shield:** the hex bubble's opacity is its charge (AEGIS pods recharge it).
 - **Overdrive:** the core glow grows with the meter and the thruster plume lengthens. A pulsing white core means it's ready.
 - **Modules:** guns and pods physically mounted on the wings, nose and core. A glow under a module shows tier 2 or 3.
-- **Bombs:** plum lights on the belly.
+- **Bombs:** lime lights on the belly.
 - **Score:** the only number on screen.
+
+## Colour language
+
+Lime and teal are **yours** (ship, shots, allies, pickups, quest objects). Plum and magenta are **hostile** (enemy lights, all enemy fire, armed hazards, boss cores). Grey is **solid**. Pickups also wear a pulsing lime halo. The slicer enforces this with its `PAL` table, so tag new sprites `hostile`, `fire` or `friendly`. Dev notes with screenshots: `docs/DEV_GUIDE.md` (or `docs/dev-guide.html`).
 
 ## Systems
 
@@ -41,6 +45,9 @@ text logs. You read everything off the ship and the world.
   - Every quest is **fail-forward**: a failure resolves and shifts the world tags instead of ending the run.
 - **Bosses with structural clamps.** The Mantis Leviathan has 6 gun arms; with high Bio Mutation the arms regrow. The Plum Citadel has 4 turret pods, and launches interceptors at high Plum Hostility. The core stays shielded until enough clamps fall. HP scales to your loadout, so absurd firepower still gets a fight.
 - **Hitboxes.** A 3.5 px cockpit core takes damage. A 13 px hull radius handles pickups, tethers and triggers.
+- **Lifelines:** CORE OVERLOAD (once per sector, a killing blow leaves you at 1 hull and fires a shockwave), supply couriers when the hull runs low, guaranteed module drops after a 38 s drought, loot from every boss clamp, and a cap on enemy fire. The power curve should feel like steadily escalating overpowered fun, not attrition.
+- **Toasts:** a small pill for quest instructions (first 2 times only), module names, bosses and outcomes.
+- **Sound:** 90s-arcade chip voices (pulse / triangle / LFSR noise with pitch sweeps and arpeggios) in `src/engine/audio.cpp`; `tools/host/sfxtest.cpp` renders them all to WAV and stress-tests the synth.
 - **Convoy escorts** return to fly with you after you save freighters. **Bounty hunters** come for you after you lose them.
 
 ## Build (device)
@@ -73,6 +80,8 @@ VG_NODODGE=1 tools/host/vghost - 1800 7 15 2            # clumsy pilot: exercise
 ```
 
 The bot plays the quests (cued relays, next gate, towing, forks, the warp shortcut), dodges, and uses overdrive and bombs. The log shows every scroll state, chunk, quest outcome, tag change, mount/eject and evolution.
+
+Screenshots for the website and the dev guide: `sh tools/host/make_shots.sh`.
 
 ## CI / Web flasher
 

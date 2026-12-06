@@ -120,6 +120,9 @@ void Game::questStart(uint8_t kind) {
     }
     default: break;
   }
+  static const char *HOWTO[] = {"", "SHOOT RELAYS IN ORDER", "FLY THROUGH THE GATES", "DEFEND THE FREIGHTER",
+                                "COVER THE SALVAGE DRONE", "TOW 3 CORES TO THE GATE", "TOW THE POD - GENTLY", "PICK A ROUTE"};
+  if (kind >= Q_RELAY && kind <= Q_FORK && firstTimes((uint8_t)kind, 2)) toast(HOWTO[kind], kind == Q_FORK ? TC_ROUTE : TC_GOOD, 2.8f);
   log("quest start: %s", Q_NAME[kind]);
 }
 
@@ -220,6 +223,12 @@ void Game::questResolve(uint8_t outcome) {
     default: break;
   }
   ship.towing = -1;
+  {
+    static const char *WIN[] = {"", "CACHE OPEN", "GATE ACE", "FREIGHTER SAVED", "HULL SALVAGED", "GATE LIT - FLY IN!", "DELIVERED", "", ""};
+    static const char *LOSE[] = {"", "ALARM TRIPPED", "", "FREIGHTER LOST", "DRONE LOST", "GATE COLLAPSED", "POD LOST", "", ""};
+    const char *m = ok ? WIN[quest.kind] : LOSE[quest.kind];
+    if (m[0]) toast(m, ok ? TC_GOOD : TC_DANGER, 2.0f);
+  }
   log("quest %s: %s  tags plum=%d bio=%d saved=%d lost=%d relay=%d salv=%d ace=%d", Q_NAME[quest.kind],
       ok ? "SUCCESS" : "FAILED", dir.tags[0], dir.tags[1], dir.tags[2], dir.tags[3], dir.tags[4], dir.tags[5], dir.tags[6]);
 }
@@ -607,7 +616,7 @@ void Game::bossStart(EnemyKind k) {
   Enemy &b = enemies[i];
   nParts = 0; bossCoreOpen = false;
   // the firepower is meant to get absurd; bosses are built for whatever the player is flying
-  float scale = 1.f + playerPower() * 0.6f;
+  float scale = 1.f + playerPower() * 0.3f;   // keeps pace, but the player still out-scales it
   if (k == EK_BOSS1) {
     // Mantis Leviathan: six gun-arms clamp a shielded core
     static const int8_t A[6][2] = {{-27, -29}, {27, -29}, {-37, 1}, {37, 1}, {-30, 17}, {30, 17}};
@@ -632,6 +641,7 @@ void Game::bossStart(EnemyKind k) {
   quest = Quest();
   quest.kind = Q_BOSS; quest.active = true;
   scroll.state = SC_LOCKED; scroll.t = 0;
+  toast(k == EK_BOSS1 ? "MANTIS LEVIATHAN" : "PLUM CITADEL", TC_DANGER, 2.6f);
   sound(S_JINGLE_BIG, 0.7f);
   rumble(0.5f);
   log("BOSS %s (parts %d x %d hp, core %d, power %.0f)", k == EK_BOSS1 ? "Mantis Leviathan" : "Plum Citadel", nParts, parts[0].hp, b.hp, playerPower());
@@ -648,14 +658,23 @@ void Game::bossPartDestroyed(int k) {
   }
   addScore(400);
   sound(S_DROP, 0.6f);
+  // every clamp torn off pays out: the fight should snowball in the player's favour
+  if (bossIdx >= 0) {
+    float px = enemies[bossIdx].x + p.ox, py = enemies[bossIdx].y + p.oy;
+    if (ship.hull < ship.hullMax * 0.7f) spawnPickup(px, py, PU_REPAIR);
+    else if (ship.bombs == 0) spawnPickup(px, py, PU_BOMB);
+    else spawnPickup(px, py, PU_XP, 0, 2);
+    if (k == 0) spawnPickup(px + 8, py, PU_MODULE, (uint8_t)(1 + rng.next() % 4), 1);
+  }
   rumble(0.4f);
   shake = fmaxf(shake, 0.5f);
   int alive = 0;
   for (int j = 0; j < nParts; j++) if (parts[j].alive) alive++;
-  int need = (bossIdx >= 0 && enemies[bossIdx].kind == EK_BOSS1) ? 2 : 1;
+  int need = (bossIdx >= 0 && enemies[bossIdx].kind == EK_BOSS1) ? 3 : 1;
   if (!bossCoreOpen && alive <= need) {
     bossCoreOpen = true;
     sound(S_JINGLE_SHORT, 0.5f);
+    toast("CORE EXPOSED", TC_GOOD, 1.8f);
     log("boss core exposed");
   }
 }
@@ -689,10 +708,12 @@ void Game::bossStep(float dt) {
     }
     alive++;
     p.fireCD -= dt;
-    if (p.fireCD <= 0 && b.y > 30 && ship.alive) {
+    // rhythm: ~4.5 s volleys, then a 1.8 s breather where the guns recycle
+    bool breather = fmodf(b.t, 6.3f) > 4.5f;
+    if (p.fireCD <= 0 && b.y > 30 && ship.alive && !breather) {
       if (lev) {
         p.fireCD = 1.6f - fminf(0.6f, dir.sector * 0.05f);
-        enemyShootAt(px, py + 6, ship.x, ship.y, SPR_EORB_G, 140, (k % 2 ? 6.f : -6.f));
+        enemyShootAt(px, py + 6, ship.x, ship.y, SPR_EORB_M, 140, (k % 2 ? 6.f : -6.f));
       } else {
         p.fireCD = 1.3f;
         for (int s = -1; s <= 1; s++) enemyShootAt(px, py + 6, ship.x, ship.y, SPR_EORB_P, 125, s * 12.f);
@@ -700,7 +721,7 @@ void Game::bossStep(float dt) {
     }
   }
   b.fireCD -= dt;
-  if (bossCoreOpen && b.fireCD <= 0 && ship.alive) {
+  if (bossCoreOpen && b.fireCD <= 0 && ship.alive && fmodf(b.t, 6.3f) <= 4.5f) {
     float pct = b.hp / (float)b.maxHp;
     b.fireCD = pct < 0.4f ? 0.35f : 0.6f;
     if (lev) {

@@ -87,6 +87,15 @@ class Synth {
     float toneAmp, toneDecay, tonePh, toneInc;   // musical note
     float bellAmp, bellDecay, bellPh, bellInc;   // its off-pitch partial
     float gain;
+    // chip voice (VoidGunner): 90s arcade pulse / triangle / LFSR noise with pitch sweep
+    uint8_t chip;        // 0 none, 1 pulse, 2 triangle, 3 noise, 4 metallic noise
+    float cPh, cInc, cIncMul, cIncLo, cIncHi, cDuty, cVol, cVolMul, cLp, cY, cVib, cVibPh, cVibInc;
+    uint32_t cLen, cAtk;
+    uint16_t lfsr;
+    int8_t arp[4];
+    uint8_t arpN, arpPos;
+    uint32_t arpStep, arpT;
+    float arpBase;
   };
   struct JN { int8_t semi; uint8_t step; };
   void start(const SndEvent &e);
@@ -95,6 +104,14 @@ class Synth {
   void body(float amp, uint32_t dly);
   void addModes(Voice &v, const float (*md)[3], int n, float amp, float contactMs, float lpHz);
   void note(float semiFromRoot, float amp, uint32_t dly, float ringScale = 1.0f);
+ public:
+  // chip voice: type 1 pulse / 2 triangle / 3 noise / 4 metallic noise; pitch sweeps hz0 -> hz1
+  // exponentially over durMs; vib = vibrato depth (0..0.3) at vibHz; lp = per-voice smoothing (0..1, 1 = raw)
+  Voice *chipv(uint8_t type, float hz0, float hz1, float durMs, float amp, uint32_t dly,
+               float duty = 0.5f, float lp = 0.7f, float vib = 0, float vibHz = 0);
+  void chipArp(Voice *vc, const int8_t *semis, int n, float stepMs);
+  bool chipNotes = false;   // route note()/jingles through a pulse voice (arcade chimes)
+ private:
   void jingle(int which, float amp, uint32_t dly);
 
   int rate = SYNTH_RATE;

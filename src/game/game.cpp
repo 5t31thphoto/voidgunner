@@ -9,8 +9,13 @@ static const float XP_STAGE[3] = {26, 85, 1e9f};
 static const float HULL_BY_STAGE[3] = {8, 11, 14};
 
 // ================================================================ lifecycle
+static const char *MOD_NAME[MOD_COUNT] = {"", "PULSE", "RAIL", "SCATTER", "HUNTER", "AEGIS", "TRACTOR"};
+static const char *TIER_NAME[4] = {"", "I", "II", "III"};
+
 void Game::init() {
   rng.s = 0xA5F00DU;
+  memset(seenCount, 0, sizeof(seenCount));
+  toastMsg[0] = 0;
   for (int i = 0; i < VG_MAX_STARS; i++) {
     stars[i].x = rng.range(0, 320);
     stars[i].y = rng.range(0, 240);
@@ -28,6 +33,7 @@ void Game::resetRun() {
   score = 0;
   stats = GameStats();
   combo = 0; comboTimer = 0; shake = 0; bombFlash = 0; overTimer = 0; time = 0;
+  toastT = 0; lastStand = true; rescueCD = 20.f; lastModuleT = 0;
   for (int i = 0; i < VG_MAX_PROJ; i++) projs[i] = Projectile();
   for (int i = 0; i < VG_MAX_ENEMY; i++) enemies[i] = Enemy();
   for (int i = 0; i < VG_MAX_PICKUP; i++) pickups[i] = Pickup();
@@ -70,6 +76,8 @@ void Game::step(float dt) {
   time += dt;
   if (comboTimer > 0) { comboTimer -= dt; if (comboTimer <= 0) combo = 0; }
   if (shake > 0) shake = fmaxf(0, shake - dt * 8.f);
+  if (toastT > 0) toastT -= dt;
+  lifelines(dt);
   if (bombFlash > 0) bombFlash = fmaxf(0, bombFlash - dt * 2.5f);
 
   stepScroll(dt);
@@ -101,6 +109,63 @@ void Game::step(float dt) {
 }
 
 // ================================================================ helpers
+void Game::toast(const char *msg, uint8_t col, float secs) {
+  strncpy(toastMsg, msg, sizeof(toastMsg) - 1);
+  toastMsg[sizeof(toastMsg) - 1] = 0;
+  toastCol = col; toastT = secs;
+}
+
+bool Game::firstTimes(uint8_t key, uint8_t times) {
+  if (key >= sizeof(seenCount)) return false;
+  if (seenCount[key] >= times) return false;
+  seenCount[key]++;
+  return true;
+}
+
+int Game::enemyShots() const {
+  int n = 0;
+  for (int i = 0; i < VG_MAX_PROJ; i++) if (projs[i].alive && projs[i].owner == PO_ENEMY) n++;
+  return n;
+}
+
+// a ring that wipes enemy fire and hits everything on screen (bomb, last stand, evolution)
+void Game::shockwave(float x, float y, int dmg) {
+  for (int i = 0; i < VG_MAX_PROJ; i++)
+    if (projs[i].alive && projs[i].owner == PO_ENEMY) { spawnVfx(projs[i].x, projs[i].y, VFX_SPARK, 1); projs[i].alive = false; }
+  if (dmg > 0) {
+    for (int i = 0; i < VG_MAX_ENEMY; i++) {
+      if (!enemies[i].alive || enemies[i].y < -10 || enemies[i].y > 250 || enemies[i].kind >= EK_BOSS1) continue;
+      damageEnemy(i, dmg, enemies[i].x, enemies[i].y);
+    }
+    for (int k = 0; k < nParts; k++)
+      if (parts[k].alive) { parts[k].hp -= (int16_t)(dmg * 3 / 4); parts[k].flash = 1; if (parts[k].hp <= 0) bossPartDestroyed(k); }
+  }
+  spawnVfx(x, y, VFX_RING, 160, 0, 0, 1);
+  bombFlash = 1.f; shake = fmaxf(shake, 1.f);
+}
+
+// Lifelines: the run should feel like white-knuckle comebacks, not attrition.
+void Game::lifelines(float dt) {
+  if (!ship.alive) return;
+  if (rescueCD > 0) rescueCD -= dt;
+  // supply courier: a friendly ship streaks across and drops a repair cell when the hull is failing
+  if (rescueCD <= 0 && ship.hull <= ship.hullMax * 0.34f) {
+    for (int k = 0; k < VG_MAX_ALLY; k++) {
+      if (allies[k].alive) continue;
+      Ally &a = allies[k];
+      a = Ally();
+      a.alive = true; a.kind = 1;
+      bool left = ship.x > 160;
+      a.x = left ? -20.f : 340.f; a.y = 46; a.vx = left ? 210.f : -210.f; a.vy = 0; a.life = 3.f;
+      rescueCD = 32.f;
+      sound(S_FLIP_UP, 0.5f);
+      if (firstTimes(20, 2)) toast("SUPPLY DROP INBOUND");
+      log("supply courier");
+      break;
+    }
+  }
+}
+
 void Game::addScore(uint32_t pts) {
   float mult = 1.f + combo * 0.05f;
   if (mult > 3.f) mult = 3.f;
@@ -202,7 +267,9 @@ void Game::mountModule(uint8_t mod, uint8_t tier) {
     int nt = h.tier + tier;
     if (nt > 3) { gainXp((nt - 3) * 4); nt = 3; }
     h.tier = (uint8_t)nt; h.flash = 1.f;
-    sound(S_STEP, 0.5f, (uint8_t)(12 + h.tier * 4));
+    sound(S_UI_OK, 0.5f);
+    { char b[30]; snprintf(b, sizeof(b), "%s %s", MOD_NAME[mod], TIER_NAME[h.tier]); toast(b, TC_GOOD, 1.4f); }
+    lastModuleT = time;
     recalcShip();
     log("module %d tier->%d slot %d", mod, h.tier, i);
     return;
@@ -228,12 +295,15 @@ void Game::mountModule(uint8_t mod, uint8_t tier) {
     }
     spawnVfx(sx, sy, VFX_SPARK, 1, (sx - ship.x) * 4, -30);
     sound(S_KICKOUT, 0.45f);
+    if (firstTimes(21, 2)) { char b[30]; snprintf(b, sizeof(b), "%s EJECTED - CATCH IT", MOD_NAME[o.mod]); toast(b, TC_GOOD, 2.4f); }
     log("eject module %d t%d from slot %d", o.mod, o.tier, slot);
   }
   Hardpoint &h = ship.hp[slot];
   h = Hardpoint();
   h.mod = mod; h.tier = tier; h.order = ship.mountSeq++; h.flash = 1.f;
   sound(S_UI_OK, 0.45f);
+  lastModuleT = time;
+  if (toastT <= 0 || toastCol == TC_GOOD) { char b[30]; snprintf(b, sizeof(b), "%s %s", MOD_NAME[mod], TIER_NAME[tier]); toast(b, TC_GOOD, 1.4f); }
   rumble(0.2f);
   recalcShip();
   log("mount module %d t%d slot %d", mod, tier, slot);
@@ -249,8 +319,9 @@ void Game::gainXp(int n) {
     ship.hull = ship.hullMax;
     if (ship.stage == 2) dir.tags[TAG_BIO_MUTATION] += 2;   // the stage-3 hull is grown, not built
     burst(ship.x, ship.y, 26);
-    spawnVfx(ship.x, ship.y, VFX_RING, 30, 0, 0, 1);
+    shockwave(ship.x, ship.y, 12);   // growing a new hull is a moment: clear the air
     sound(S_JINGLE_AWARD, 0.6f);
+    toast(ship.stage == 2 ? "HULL MUTATED" : "HULL EVOLVED", TC_GOOD);
     rumble(0.6f);
     log("EVOLVE -> stage %d (xp %u)", ship.stage + 1, ship.xp);
   }
@@ -293,6 +364,7 @@ void Game::stepShip(float dt) {
 
   // overdrive: A when the core glows full
   if (s.odActive > 0) s.odActive -= dt;
+  if (s.overdrive >= 1.f && s.odActive <= 0 && firstTimes(22, 3) ) toast("OVERDRIVE READY - PRESS A", TC_GOOD, 2.6f);
   if (pin.btnAEdge && s.overdrive >= 1.f && s.odActive <= 0) {
     s.odActive = 6.f; s.overdrive = 0;
     spawnVfx(s.x, s.y, VFX_RING, 26, 0, 0, 0);
@@ -385,17 +457,7 @@ void Game::fireModule(Hardpoint &h, int slot, float) {
 void Game::fireBomb() {
   if (!ship.alive || ship.bombs == 0 || ship.bombCD > 0) return;
   ship.bombs--; ship.bombCD = 1.2f;
-  for (int i = 0; i < VG_MAX_ENEMY; i++) {
-    if (!enemies[i].alive) continue;
-    if (enemies[i].y < -10 || enemies[i].y > 250) continue;
-    if (enemies[i].kind >= EK_BOSS1) continue;     // bosses take it on their parts
-    damageEnemy(i, 40, enemies[i].x, enemies[i].y);
-  }
-  for (int k = 0; k < nParts; k++) if (parts[k].alive) { parts[k].hp -= 30; parts[k].flash = 1; if (parts[k].hp <= 0) bossPartDestroyed(k); }
-  for (int i = 0; i < VG_MAX_PROJ; i++)
-    if (projs[i].alive && projs[i].owner == PO_ENEMY) { spawnVfx(projs[i].x, projs[i].y, VFX_SPARK, 1); projs[i].alive = false; }
-  spawnVfx(ship.x, ship.y, VFX_RING, 160, 0, 0, 1);
-  bombFlash = 1.f; shake = 1.f;
+  shockwave(ship.x, ship.y, 40 + dir.sector * 6);
   ship.invuln = fmaxf(ship.invuln, 1.0f);
   sound(S_KNOCKER, 0.9f);
   rumble(1.0f);
@@ -412,6 +474,19 @@ void Game::playerHit(float dmg) {
     spawnVfx(s.x, s.y, VFX_RING, 20, 0, 0, 0);
     sound(S_RUBBER, 0.5f);
     rumble(0.3f);
+    return;
+  }
+  if (s.hull - dmg <= 0 && lastStand) {
+    // CORE OVERLOAD: once per sector the reactor refuses to die
+    lastStand = false;
+    s.hull = 1; s.invuln = 2.6f; s.hitFlash = 1.f;
+    s.odActive = 6.f; s.overdrive = 0;
+    shockwave(s.x, s.y, 30 + dir.sector * 5);
+    spawnVfx(s.x, s.y, VFX_RING, 40, 0, 0, 0);
+    toast("CORE OVERLOAD!", TC_DANGER, 2.4f);
+    sound(S_KNOCKER, 0.8f); sound(S_WARP, 0.5f, 0);
+    rumble(1.f);
+    log("last stand: core overload");
     return;
   }
   s.hull -= dmg;
@@ -465,6 +540,9 @@ void Game::stepProjectiles(float dt) {
 }
 
 int Game::enemyShootAt(float x, float y, float tx, float ty, uint16_t spr, float speed, float spreadDeg, int dmg) {
+  // intense, not a bullet-hell soup: enemy fire on screen is capped
+  int cap = 16 + (dir.sector < 9 ? dir.sector : 9) * 2;
+  if (enemyShots() >= cap) return -1;
   int i = allocProj(); if (i < 0) return -1;
   float dx = tx - x, dy = ty - y, l = sqrtf(dx * dx + dy * dy);
   if (l < 1) { dx = 0; dy = 1; l = 1; }
@@ -473,7 +551,7 @@ int Game::enemyShootAt(float x, float y, float tx, float ty, uint16_t spr, float
     float a = spreadDeg * 0.0174533f, c = cosf(a), s = sinf(a);
     float nx = dx * c - dy * s, ny = dx * s + dy * c; dx = nx; dy = ny;
   }
-  speed *= 1.f + (dir.sector < 12 ? dir.sector : 12) * 0.035f;
+  speed *= 1.f + (dir.sector < 10 ? dir.sector : 10) * 0.025f;
   Projectile &p = projs[i];
   p = Projectile();
   p.alive = true; p.owner = PO_ENEMY; p.spr = spr;
@@ -536,14 +614,14 @@ void Game::enemyAI(int i, float dt) {
   if (!raid) { tx = px; ty = py; }
   bool onScreen = e.y > 4 && e.y < 210;
   // the deeper the run, the angrier the guns
-  float aggr = 1.f + (dir.sector < 12 ? dir.sector : 12) * 0.09f + dir.tags[TAG_PLUM_HOSTILITY] * 0.03f;
+  float aggr = 1.f + (dir.sector < 10 ? dir.sector : 10) * 0.06f + dir.tags[TAG_PLUM_HOSTILITY] * 0.02f;
   e.fireCD -= dt * aggr;
   switch (e.kind) {
     case EK_SCOUT:
       if (e.pattern == 1) { if (e.t > 0.8f) { e.vy = 110; e.vx += (px - e.x) * 0.6f * dt; } }
       else if (e.pattern == 2) { e.vx = cosf(e.t * 1.6f + e.ax) * 90.f; e.vy = 55; }
       else e.vx = sinf(e.t * 2.6f + e.ax) * 60.f;
-      if (e.fireCD <= 0 && onScreen) { e.fireCD = 1.9f; enemyShootAt(e.x, e.y + 6, tx, ty, SPR_EORB_G, 120); }
+      if (e.fireCD <= 0 && onScreen) { e.fireCD = 1.9f; enemyShootAt(e.x, e.y + 6, tx, ty, SPR_EORB_M, 120); }
       break;
     case EK_INTER:
       if (e.t < 1.2f) { e.vy = 70 - e.t * 55; e.vx = sinf(e.t * 2.f + e.ax) * 50; }
@@ -551,7 +629,7 @@ void Game::enemyAI(int i, float dt) {
       else { e.vy = 150; e.vx *= 0.97f; }
       if (e.fireCD <= 0 && onScreen && e.t < 2.6f) {
         e.fireCD = 1.1f;
-        enemyShootAt(e.x, e.y + 8, tx, ty, SPR_EBOLT_G, 170);
+        enemyShootAt(e.x, e.y + 8, tx, ty, SPR_EBOLT_M, 170);
       }
       break;
     case EK_BUG:
@@ -670,7 +748,7 @@ void Game::killEnemy(int i, bool scored) {
   static const uint16_t PTS[] = {100, 250, 200, 300, 600, 900, 700, 300, 50, 20, 80, 5000, 8000};
   addScore(PTS[k]);
   stats.kills++;
-  ship.overdrive = fminf(1.f, ship.overdrive + (big ? 0.12f : 0.025f));
+  ship.overdrive = fminf(1.f, ship.overdrive + (big ? 0.14f : 0.035f));
   int rich = 0;
   if (k == EK_INTER || k == EK_SPIDER || k == EK_BUG || k == EK_TURRET) rich = 1;
   if (k == EK_GUNSHIP || k == EK_BOUNTY) rich = 2;
@@ -684,9 +762,13 @@ void Game::dropLoot(float x, float y, int rich) {
   spawnPickup(x, y, PU_XP, 0, (uint8_t)(rich >= 2 ? 1 : 0));
   if (rich >= 2) spawnPickup(x + 6, y - 4, PU_XP, 0, (uint8_t)(rich >= 3 ? 2 : 0));
   float modChance = rich == 1 ? 0.07f : (rich == 2 ? 0.45f : 0.8f);
+  if (time - lastModuleT > 38.f) modChance = 1.f;   // never let the power curve stall for long
   if (rng.f01() < modChance) {
+    lastModuleT = time;
     // loot table: weighted by what the run has done
     float w[MOD_COUNT] = {0, 3, 2, 2, 1.5f, 1.2f, 1.f};
+    for (int m = 1; m < MOD_COUNT; m++)   // favour what you already fly (stacking) or haven't got yet
+      for (int s = 0; s < slotCount(); s++) if (ship.hp[s].mod == m && ship.hp[s].tier < 3) w[m] += 1.5f;
     w[MOD_HUNTER] += dir.tags[TAG_PLUM_HOSTILITY] * 0.3f;
     w[MOD_AEGIS] += dir.tags[TAG_CONVOY_LOST] * 0.6f + (ship.hull < ship.hullMax * 0.5f ? 1.5f : 0);
     w[MOD_TRACTOR] += dir.tags[TAG_SALVAGE] * 0.5f;
@@ -793,6 +875,17 @@ void Game::stepAllies(float dt) {
     Ally &a = allies[k];
     if (!a.alive) continue;
     a.life -= dt;
+    if (a.kind == 1) {   // courier: straight pass, drops its cargo over the player
+      a.x += a.vx * dt;
+      if (!a.dropped && fabsf(a.x - ship.x) < 14) {
+        a.dropped = true;
+        spawnPickup(a.x, a.y + 8, PU_REPAIR);
+        if (ship.bombs == 0) spawnPickup(a.x + 10, a.y + 6, PU_BOMB);
+        sound(S_KICKOUT, 0.4f);
+      }
+      if (a.x < -40 || a.x > 360) a.alive = false;
+      continue;
+    }
     float hx = ship.x + (k == 0 ? -34.f : 34.f), hy = fminf(ship.y + 6, 220.f);
     if (a.life > 0) { a.vx = (hx - a.x) * 3.f; a.vy = (hy - a.y) * 3.f; }
     else { a.vy -= 300 * dt; a.vx *= 0.95f; }
@@ -886,4 +979,6 @@ void Game::snapshot(GameSnap &s) const {
   memcpy(s.tags, dir.tags, sizeof(dir.tags));
   s.stats = stats;
   s.shake = shake; s.bombFlash = bombFlash;
+  memcpy(s.toast, toastMsg, sizeof(s.toast));
+  s.toastT = toastT; s.toastCol = toastCol; s.lastStandReady = lastStand;
 }

@@ -122,8 +122,10 @@ struct Vfx {
   float x = 0, y = 0, vx = 0, vy = 0, r = 8, life = 0, maxLife = 1;
 };
 
-struct Ally {                // convoy escorts that come back after a saved freighter
+struct Ally {                // convoy escorts after a saved freighter; couriers bring rescue drops
   bool alive = false;
+  uint8_t kind = 0;          // 0 escort wingman, 1 supply courier
+  bool dropped = false;
   float x = 0, y = 0, vx = 0, vy = 0, fireCD = 0, life = 0;
 };
 
@@ -219,6 +221,8 @@ struct SetPiece {
   uint8_t weld = 0;
 };
 
+enum ToastCol : uint8_t { TC_GOOD = 0, TC_DANGER, TC_ROUTE };
+
 struct GameStats {
   uint32_t kills = 0;
   uint16_t questsWon = 0, questsLost = 0, sectors = 0;
@@ -252,6 +256,10 @@ struct GameSnap {
   GameStats stats;
   float shake = 0;
   float bombFlash = 0;
+  char toast[30];
+  float toastT = 0;          // seconds left on screen
+  uint8_t toastCol = 0;
+  bool lastStandReady = true;
 };
 
 class Game {
@@ -290,6 +298,8 @@ class Game {
   int enemyShootAt(float x, float y, float tx, float ty, uint16_t spr, float speed, float spreadDeg = 0, int dmg = 1);
   int countEnemies(bool includeWorld) const;
   bool worldTarget(float &tx, float &ty) const;   // what set-piece raiders shoot at
+  void toast(const char *msg, uint8_t col = TC_GOOD, float secs = 2.2f);
+  bool firstTimes(uint8_t key, uint8_t times = 2);  // true the first N times this power-on (keeps toasts rare)
   float playerPower() const;                      // stage + weapon tiers: bosses scale to it
 
  private:
@@ -355,6 +365,15 @@ class Game {
   int8_t bossIdx = -1;
   bool bossCoreOpen = false;
   float time = 0, comboTimer = 0, shake = 0, bombFlash = 0;
+  char toastMsg[30];
+  float toastT = 0;
+  uint8_t toastCol = 0;
+  uint8_t seenCount[32];     // toast "first N times" counters; not reset between runs
+  bool lastStand = true;     // CORE OVERLOAD: one save per sector
+  float rescueCD = 0, lastModuleT = 0;
+  int enemyShots() const;
+  void lifelines(float dt);
+  void shockwave(float x, float y, int dmg);
   uint16_t combo = 0;
   float overTimer = 0;
 };

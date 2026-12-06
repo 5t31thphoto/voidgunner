@@ -139,6 +139,12 @@ int main(int argc, char **argv) {
   int runs = argc > 5 ? atoi(argv[5]) : 1;
   bool frames = strcmp(outdir, "-") != 0;
   double framesFrom = getenv("VG_FRAMES_FROM") ? atof(getenv("VG_FRAMES_FROM")) : 0.0;   // skip ahead before dumping
+  // VG_SHOTS="12.5,40,88.2": also capture a frame at each of these sim times (shot_<t>.ppm)
+  double shots[64]; int nShots = 0, nextShot = 0;
+  if (getenv("VG_SHOTS")) {
+    char tmp[1024]; strncpy(tmp, getenv("VG_SHOTS"), sizeof(tmp) - 1); tmp[sizeof(tmp) - 1] = 0;
+    for (char *tk = strtok(tmp, ","); tk && nShots < 64; tk = strtok(nullptr, ",")) shots[nShots++] = atof(tk);
+  }
   if (frames) { char cmd[512]; snprintf(cmd, sizeof(cmd), "mkdir -p %s", outdir); if (system(cmd)) {} }
 
   static VgApp app;
@@ -157,6 +163,11 @@ int main(int argc, char **argv) {
   unsigned totalSectors = 0;
   VgScene prevScene = VG_PLAY;
 
+  if (frames) {   // title screen
+    app.snapshot(snap); renderer.begin(snap, 0.7f);
+    for (int y = 0; y < SCR_H; y += 40) { Surface sf; sf.px = fb + y * SCR_W; sf.y0 = y; sf.h = 40; renderer.strip(sf, snap); }
+    char path[512]; snprintf(path, sizeof(path), "%s/title.ppm", outdir); writePPM(path, fb);
+  }
   // launch
   { RawInput in; in.btnA = true; app.input(in); in.btnA = false; app.input(in); }
   for (double t = 0; t < seconds; t += simDt) {
@@ -181,7 +192,17 @@ int main(int argc, char **argv) {
     acc += simDt;
     if (acc >= rendDt) {
       acc -= rendDt;
-      if (frames && (frame % frameEvery) == 0 && t >= framesFrom) {
+      if (frames && nextShot < nShots && t >= shots[nextShot]) {
+        app.snapshot(snap);
+        renderer.begin(snap, rendDt);
+        for (int y = 0; y < SCR_H; y += 40) { Surface sf; sf.px = fb + y * SCR_W; sf.y0 = y; sf.h = 40; renderer.strip(sf, snap); }
+        char path[512]; snprintf(path, sizeof(path), "%s/shot_%.1f.ppm", outdir, shots[nextShot]);
+        writePPM(path, fb);
+        snprintf(path, sizeof(path), "%s/shot_%.1f.txt", outdir, shots[nextShot]);
+        FILE *tf = fopen(path, "w"); if (tf) { fprintf(tf, "%.0f %.0f\n", snap.ship.x, snap.ship.y); fclose(tf); }
+        nextShot++;
+      }
+      if (frames && frameEvery > 0 && (frame % frameEvery) == 0 && t >= framesFrom) {
         app.snapshot(snap);
         renderer.begin(snap, rendDt * frameEvery);
         for (int y = 0; y < SCR_H; y += 40) {

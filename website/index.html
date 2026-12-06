@@ -59,6 +59,10 @@
   p { color: var(--dim); margin: 0 0 12px; }
   ul { color: var(--dim); margin: 0; padding-left: 1.2em; }
   footer { padding: 36px 0 64px; color: var(--dim); font-size: 14px; }
+  .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+  .shots figure { margin: 0; }
+  .shots img { width: 100%; height: auto; display: block; image-rendering: pixelated; border: 1px solid var(--rule); border-radius: 6px; }
+  .shots figcaption { color: var(--dim); font-size: 13px; margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -75,6 +79,18 @@
       </div>
       <p class="manual">Manual flash: <code>esptool.py --chip esp32 write_flash 0x0 firmware-merged.bin</code></p>
     </header>
+
+    <section>
+      <h2>Screens</h2>
+      <div class="shots">
+        <figure><img src="img/screen_defend.png" alt="Defending a stranded freighter while raiders attack" loading="lazy"><figcaption>Defend a stranded freighter until the siren ring fills.</figcaption></figure>
+        <figure><img src="img/screen_warpgate.png" alt="Towing energy cores into a dead warp gate" loading="lazy"><figcaption>Tow energy cores into a dead warp gate to light it.</figcaption></figure>
+        <figure><img src="img/screen_fork.png" alt="Two vortices offering different routes" loading="lazy"><figcaption>Pick your route: the vortex colour shows the sector behind it.</figcaption></figure>
+        <figure><img src="img/screen_salvage.png" alt="Covering a salvage drone in the Plum Reach" loading="lazy"><figcaption>Cover a salvage drone as it welds a derelict back together.</figcaption></figure>
+        <figure><img src="img/screen_citadel.png" alt="The Plum Citadel boss with its turret clamps torn away" loading="lazy"><figcaption>The Plum Citadel: tear off its turret clamps to reach the core.</figcaption></figure>
+        <figure><img src="img/screen_leviathan.png" alt="The Mantis Leviathan boss" loading="lazy"><figcaption>The Mantis Leviathan and its six gun-arms.</figcaption></figure>
+      </div>
+    </section>
 
     <section>
       <h2>Controls</h2>

@@ -18,6 +18,7 @@ static const uint16_t C_PLUM = 0xA817;
 static const uint16_t C_RED = 0xF800;
 static const uint16_t C_AMBER = 0xFD20;
 static const uint16_t C_DARK = 0x18C3;
+static const uint16_t C_MAGENTA = 0xF81F;
 
 static VgApp *gApp = nullptr;
 
@@ -25,6 +26,7 @@ static VgApp *gApp = nullptr;
 void VgApp::init() {
   gApp = this;
   synth.init(SYNTH_RATE);
+  synth.chipNotes = true;   // jingles + chimes as arcade pulse leads
   Settings st;
   if (plat::loadBlob("vg_settings", &st, sizeof(st)) && st.vol <= 10 && st.hap <= 10) settings = st;
   uint32_t h = 0;
@@ -350,7 +352,7 @@ void VgRenderer::drawEnemies(Surface &sf, const GameSnap &s) {
     float k = 0.4f + (1.f - pct) * 0.6f;
     float pulse = 0.6f + 0.4f * sinf(t * (0.006f + (1.f - pct) * 0.02f));
     if (b.flash > 0.3f) pulse = 1.f;
-    gfx::glow(sf, bx, cy, 18, 18, b.kind == EK_BOSS2 ? 0.5f * k * pulse : 0.2f * k * pulse, 0.8f * k * pulse, 0.1f);
+    gfx::glow(sf, bx, cy, 18, 18, 0.85f * k * pulse, 0.05f, 0.65f * k * pulse);   // hostile core: magenta
   }
 }
 
@@ -398,10 +400,10 @@ void VgRenderer::drawShip(Surface &sf, const GameSnap &s) {
   if (od) gfx::glow(sf, cx, cy, 11, 11, 0.7f, 0.9f, 0.7f);
   else if (meter >= 1.f) { float p = 0.5f + 0.5f * sinf(t * 0.015f); gfx::glow(sf, cx, cy, 9, 9, 0.5f * p, 0.8f * p, 0.6f * p); }
   else if (meter > 0.05f) gfx::glow(sf, cx, cy, 4 + meter * 5, 4 + meter * 5, 0.0f, 0.6f * meter, 0.25f * meter);
-  // bomb rack: plum lights on the belly
+  // bomb rack: lime lights on the belly
   for (int b = 0; b < sh.bombs; b++) {
     float bx = cx + (b - (sh.bombs - 1) * 0.5f) * 4.f, by = cy + 6;
-    plot(sf, (int)bx, (int)by, C_PLUM); plot(sf, (int)bx + 1, (int)by, C_PLUM, 150);
+    plot(sf, (int)bx, (int)by, C_LIME); plot(sf, (int)bx + 1, (int)by, C_LIME, 150);
   }
   // hex shield bubble: opacity = charge
   if (sh.shieldMax > 0 && sh.shield >= 1.f) {
@@ -458,6 +460,11 @@ void VgRenderer::drawPlay(Surface &sf, const GameSnap &s) {
     }
     // an ejected module blinks while it can be re-caught
     int a = (p.cooldown > 0 || (p.life < 2.5f && (t / 90) % 2)) ? 130 : 256;
+    // friend/foe language: everything you collect wears a pulsing lime halo
+    float pulse = 0.5f + 0.5f * sinf(t * 0.008f + i);
+    const SpriteRec &rr = SPRITES[spr];
+    float hr = (rr.w > rr.h ? rr.w : rr.h) * 0.5f + 2.5f + pulse * 1.5f;
+    ringLine(sf, x, y, hr, C_LIME, (int)(70 + 90 * pulse));
     blitSprite(sf, spr, x, y, a);
   }
   drawEnemies(sf, s);
@@ -474,6 +481,16 @@ void VgRenderer::drawPlay(Surface &sf, const GameSnap &s) {
     if (p.owner == PO_ENEMY) blitSprite(sf, p.spr, p.x + ox, p.y + oy);
   }
   drawVfx(sf, s);
+  if (s.scene == VG_PLAY && s.toastT > 0 && s.toast[0]) {
+    // minimal toast: a dark pill under the top edge, colour = good (lime) / danger (magenta) / route (cyan)
+    float a = fminf(1.f, fminf(s.toastT / 0.35f, 1.f));
+    int w = gfx::textWidth(F_SMALL, s.toast) + 16;
+    int x0 = 160 - w / 2, y0 = 16;
+    uint16_t c = s.toastCol == TC_DANGER ? C_MAGENTA : (s.toastCol == TC_ROUTE ? C_CYAN : C_LIME);
+    gfx::roundRect(sf, x0, y0, w, 15, 4, C_DARK, (int)(200 * a));
+    gfx::roundRectLine(sf, x0, y0, w, 15, 4, c, (int)(200 * a));
+    gfx::text(sf, F_SMALL, 160, y0 + 3, s.toast, c, 1, (int)(255 * a));
+  }
   if (s.scene == VG_PLAY || s.scene == VG_PAUSE) {
     char buf[16];
     snprintf(buf, sizeof(buf), "%lu", (unsigned long)s.score);

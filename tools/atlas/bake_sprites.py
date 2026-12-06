@@ -35,7 +35,7 @@ REQUIRED = [
     # enemies
     "scout_a", "scout_b", "scout_c", "scout_d", "scout_e", "inter_a", "bug_a", "spider_a",
     "gunship_a", "heavy_a", "boss_levi", "boss_cita",
-    "ebolt_g", "ebolt_p", "eorb_g", "eorb_p", "eorb_v", "eswirl", "ebeam",
+    "ebolt_m", "ebolt_p", "eorb_m", "eorb_p", "eorb_v", "eswirl", "ebeam",
     # pickups
     "pk_pulse", "pk_rail", "pk_scatter", "pk_hunter", "pk_aegis", "pk_tractor",
     "pk_repair", "pk_bomb", "pk_credit", "pk_xp_s", "pk_xp_m", "pk_xp_l",

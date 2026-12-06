@@ -40,18 +40,31 @@ SHEETS = {
 GRID_COLS, GRID_ROWS = 14, 7
 
 M = {}
-def add(name, sheet, box, h=None, w=None, rot=0, flip=False, tol=None):
-    M[name] = dict(sheet=sheet, box=box, h=h, w=w, rot=rot, flip=flip, tol=tol)
+def add(name, sheet, box, h=None, w=None, rot=0, flip=False, tol=None, pal=None):
+    M[name] = dict(sheet=sheet, box=box, h=h, w=w, rot=rot, flip=flip, tol=tol, pal=pal)
+
+# ---------------------------------------------------------------- friend / foe colour language
+# yours  = lime + teal  (player, allies, pickups, quest objects)
+# hostile = plum + magenta (enemy lights, enemy fire, armed hazards, bosses)
+# pal="hostile": enemy art keeps its teal/white hull but its lime/green lights turn magenta
+# pal="fire":    enemy projectiles: every saturated hue goes magenta, cores stay white-hot
+# pal="friendly": pickups / allied art: plum and purple parts turn lime-teal
+PAL = {
+    "hostile":  ((65, 168), 312),
+    "turret":   ((65, 205), 312),
+    "fire":     ((40, 260), 312),
+    "friendly": ((250, 345), 150),
+}
 
 # ---------------------------------------------------------------- player
-add("ship_s1", "P", (42, 113, 212, 318), h=28)
-add("ship_s2", "P", (259, 115, 490, 321), h=31)
-add("ship_s3", "P", (517, 75, 774, 348), h=40)
+add("ship_s1", "P", (42, 113, 212, 318), h=28, pal="friendly")
+add("ship_s2", "P", (259, 115, 490, 321), h=31, pal="friendly")
+add("ship_s3", "P", (517, 75, 774, 348), h=40, pal="friendly")
 # hardpoint attachments, mounted on the hull pointing up
 add("hp_pulse",   "P", (1163, 75, 1321, 128), h=15, rot=-90)
 add("hp_rail",    "P", (981, 75, 1135, 132), h=17, rot=90)
-add("hp_scatter", "P", (1162, 143, 1322, 203), h=15, rot=-90)
-add("hp_hunter",  "P", (994, 232, 1038, 335), h=12)
+add("hp_scatter", "P", (1162, 143, 1322, 203), h=15, rot=-90, pal="friendly")
+add("hp_hunter",  "P", (994, 232, 1038, 335), h=12, pal="friendly")
 add("hp_aegis",   "P", (1153, 270, 1221, 341), h=10)
 add("hp_tractor", "P", (1215, 221, 1276, 300), h=11)
 # player shots (pointing up)
@@ -74,55 +87,55 @@ add("hit_3", "P", (1016, 613, 1168, 753), h=24)
 add("hit_4", "P", (1205, 613, 1356, 752), h=28)
 
 # ---------------------------------------------------------------- enemies (already face down)
-add("scout_a", "E", (17, 68, 108, 156), h=19)
-add("scout_b", "E", (126, 69, 203, 159), h=19)
-add("scout_c", "E", (222, 68, 302, 156), h=19)
-add("scout_d", "E", (322, 68, 395, 151), h=18)
-add("scout_e", "E", (416, 70, 503, 153), h=18)
-add("inter_a", "E", (16, 191, 180, 327), h=26)
-add("bug_a",   "E", (215, 189, 339, 326), h=24)
-add("spider_a", "E", (374, 188, 500, 329), h=26)
-add("gunship_a", "E", (16, 365, 241, 537), h=32)
-add("heavy_a", "E", (254, 367, 561, 526), h=46, rot=-90)
-add("boss_levi", "E", (565, 71, 983, 541), h=118)
-add("boss_cita", "E", (1012, 82, 1395, 539), h=114)
+add("scout_a", "E", (17, 68, 108, 156), h=19, pal="hostile")
+add("scout_b", "E", (126, 69, 203, 159), h=19, pal="hostile")
+add("scout_c", "E", (222, 68, 302, 156), h=19, pal="hostile")
+add("scout_d", "E", (322, 68, 395, 151), h=18, pal="hostile")
+add("scout_e", "E", (416, 70, 503, 153), h=18, pal="hostile")
+add("inter_a", "E", (16, 191, 180, 327), h=26, pal="hostile")
+add("bug_a",   "E", (215, 189, 339, 326), h=24, pal="hostile")
+add("spider_a", "E", (374, 188, 500, 329), h=26, pal="hostile")
+add("gunship_a", "E", (16, 365, 241, 537), h=32, pal="hostile")
+add("heavy_a", "E", (254, 367, 561, 526), h=46, rot=-90, pal="hostile")
+add("boss_levi", "E", (565, 71, 983, 541), h=118, pal="hostile")
+add("boss_cita", "E", (1012, 82, 1395, 539), h=114, pal="hostile")
 # enemy fire (pointing down)
-add("ebolt_g", "E", (17, 622, 193, 660), h=12, rot=-90)
-add("ebolt_p", "E", (17, 662, 193, 700), h=12, rot=-90)
-add("eorb_g", "E", (217, 625, 275, 683), h=8)
-add("eorb_p", "E", (277, 625, 335, 683), h=8)
-add("eorb_v", "E", (278, 685, 335, 745), h=9)
-add("eswirl", "E", (350, 623, 411, 683), h=10)
-add("ebeam",  "E", (439, 621, 667, 662), h=18, rot=-90)
+add("ebolt_m", "E", (17, 622, 193, 660), h=12, rot=-90, pal="fire")
+add("ebolt_p", "E", (17, 662, 193, 700), h=12, rot=-90, pal="fire")
+add("eorb_m", "E", (217, 625, 275, 683), h=8, pal="fire")
+add("eorb_p", "E", (277, 625, 335, 683), h=8, pal="fire")
+add("eorb_v", "E", (278, 685, 335, 745), h=9, pal="fire")
+add("eswirl", "E", (350, 623, 411, 683), h=10, pal="fire")
+add("ebeam",  "E", (439, 621, 667, 662), h=18, rot=-90, pal="fire")
 # pickups
-add("pk_pulse",   "E", (709, 624, 763, 665), w=16)
-add("pk_rail",    "E", (764, 624, 815, 665), w=16)
-add("pk_scatter", "E", (819, 624, 869, 665), w=16)
-add("pk_hunter",  "F", (1216, 227, 1298, 319), w=16)
-add("pk_aegis",   "F", (1015, 337, 1097, 429), w=16)
-add("pk_xp_s", "E", (1243, 673, 1281, 748), h=10)
-add("pk_xp_m", "E", (1286, 648, 1330, 748), h=12)
-add("pk_xp_l", "E", (1336, 626, 1386, 748), h=15)
-add("pk_tractor", "W", ("cell", 13, 4), h=13)
-add("pk_repair",  "W", ("cell", 11, 4), h=14)
-add("pk_bomb",    "W", ("cell", 2, 5), h=12)
-add("pk_credit",  "W", ("cell", 11, 3), h=10)
+add("pk_pulse",   "E", (709, 624, 763, 665), w=16, pal="friendly")
+add("pk_rail",    "E", (764, 624, 815, 665), w=16, pal="friendly")
+add("pk_scatter", "E", (819, 624, 869, 665), w=16, pal="friendly")
+add("pk_hunter",  "F", (1216, 227, 1298, 319), w=16, pal="friendly")
+add("pk_aegis",   "F", (1015, 337, 1097, 429), w=16, pal="friendly")
+add("pk_xp_s", "E", (1243, 673, 1281, 748), h=10, pal="friendly")
+add("pk_xp_m", "E", (1286, 648, 1330, 748), h=12, pal="friendly")
+add("pk_xp_l", "E", (1336, 626, 1386, 748), h=15, pal="friendly")
+add("pk_tractor", "W", ("cell", 13, 4), h=13, pal="friendly")
+add("pk_repair",  "W", ("cell", 11, 4), h=14, pal="friendly")
+add("pk_bomb",    "W", ("cell", 2, 5), h=12, pal="friendly")
+add("pk_credit",  "W", ("cell", 11, 3), h=10, pal="friendly")
 
 # ---------------------------------------------------------------- world hazards
 add("rock_0", "W", ("cell", 3, 1), h=22)
 add("rock_1", "W", ("cell", 4, 1), h=22)
 add("rock_2", "W", ("cell", 5, 1), h=22)
 add("rock_s", "W", ("cell", 4, 0), h=14)
-add("turret_a", "W", ("cell", 7, 0), h=19, rot=-90)
-add("turret_b", "W", ("cell", 6, 1), h=19, rot=-90)
-add("mine_a", "Q", ("cell", 11, 1), h=14)
-add("mine_hot", "W", ("cell", 11, 0), h=14)
+add("turret_a", "W", ("cell", 7, 0), h=19, rot=-90, pal="turret")
+add("turret_b", "W", ("cell", 6, 1), h=19, rot=-90, pal="turret")
+add("mine_a", "Q", ("cell", 11, 1), h=14, pal="hostile")
+add("mine_hot", "W", ("cell", 11, 0), h=14, pal="hostile")
 add("scrap_0", "W", ("cell", 7, 3), h=10)
 add("scrap_1", "W", ("cell", 9, 3), h=10)
 add("scrap_2", "W", ("cell", 10, 1), h=10)
 
 # ---------------------------------------------------------------- quest primitives
-add("relay_off", "W", ("cell", 1, 0), h=16)
+add("relay_off", "W", ("cell", 1, 0), h=16, pal="friendly")
 add("relay_cue", "W", ("cell", 0, 1), h=16)
 add("relay_on",  "W", ("cell", 2, 0), h=18)
 add("recept_off", "Q", ("cell", 7, 0), h=20)
@@ -135,11 +148,11 @@ add("siren_g", "W", ("cell", 10, 6), h=12)
 add("siren_r", "Q", ("cell", 12, 2), h=12)
 add("siren_p", "W", ("cell", 11, 6), h=12)
 add("core_cell", "Q", ("cell", 12, 4), h=14)
-add("cargo_pod", "Q", ("cell", 8, 5), h=16)
-add("cargo_hot", "Q", ("cell", 9, 5), h=18)
+add("cargo_pod", "Q", ("cell", 8, 5), h=16, pal="friendly")
+add("cargo_hot", "Q", ("cell", 9, 5), h=18, pal="friendly")
 add("cargo_burn", "Q", ("cell", 10, 5), h=18)
 add("drone_salv", "Q", ("cell", 5, 1), h=15)
-add("escort_a", "Q", ("cell", 2, 0), h=15, rot=90)
+add("escort_a", "Q", ("cell", 2, 0), h=15, rot=90, pal="friendly")
 add("freighter",   "Q", ("cell", 0, 0, 2, 1), w=92)
 add("freighter_d", "Q", ("cell", 0, 4, 2, 1), w=92)
 add("freighter_f", "Q", ("cell", 0, 2, 2, 1), w=92)
@@ -166,6 +179,33 @@ def crop_box(img, box):
     pad = 3
     x0, y0, x1, y1 = box
     return (max(0, x0 - pad), max(0, y0 - pad), min(W, x1 + pad), min(H, y1 + pad))
+
+
+def recolor(im, pal):
+    """Rotate the hues inside a band to a target hue (keeps light/dark shading)."""
+    (lo, hi), to = PAL[pal]
+    a = np.array(im).astype(np.float32) / 255.0
+    rgb = a[..., :3]
+    mx = rgb.max(2); mn = rgb.min(2); d = mx - mn
+    sat = np.where(mx > 0, d / np.maximum(mx, 1e-6), 0)
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    hue = np.zeros_like(mx)
+    m = d > 1e-6
+    rm = m & (mx == r); gm = m & (mx == g) & ~rm; bm = m & ~rm & ~gm
+    hue[rm] = (60 * ((g - b)[rm] / d[rm])) % 360
+    hue[gm] = 60 * ((b - r)[gm] / d[gm]) + 120
+    hue[bm] = 60 * ((r - g)[bm] / d[bm]) + 240
+    sel = (hue >= lo) & (hue <= hi) & (sat > 0.28) & (mx > 0.18)
+    if pal == "fire": sat = np.where(sel, np.maximum(sat, 0.75), sat)
+    nh = np.where(sel, to, hue) / 60.0
+    i = np.floor(nh) % 6; f = nh - np.floor(nh)
+    v = mx; p = v * (1 - sat); q = v * (1 - sat * f); t = v * (1 - sat * (1 - f))
+    out = np.zeros_like(rgb)
+    for k, (cr, cg, cb) in enumerate(((v, t, p), (q, v, p), (p, v, t), (p, q, v), (t, p, v), (v, p, q))):
+        mk = (i == k)
+        out[..., 0] = np.where(mk, cr, out[..., 0]); out[..., 1] = np.where(mk, cg, out[..., 1]); out[..., 2] = np.where(mk, cb, out[..., 2])
+    res = np.where(sel[..., None], out, rgb)
+    return Image.fromarray(np.dstack([(res * 255).clip(0, 255).astype(np.uint8), (a[..., 3] * 255).astype(np.uint8)]), "RGBA")
 
 
 def drop_specks(a):
@@ -252,6 +292,7 @@ def main():
         img = cache[e["sheet"]]
         tol = e["tol"] or (34 if e["sheet"] in "PE" else 40)
         im = cut(img, crop_box(img, e["box"]), tol)
+        if e["pal"]: im = recolor(im, e["pal"])
         if e["rot"]: im = im.rotate(e["rot"], expand=True)
         if e["flip"]: im = im.transpose(Image.FLIP_LEFT_RIGHT)
         w, h = im.size
