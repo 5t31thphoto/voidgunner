@@ -47,6 +47,13 @@
     border-radius: 8px; padding: 10px 16px;
   }
   esp-web-install-button { --esp-tools-button-background: #00ff00; --esp-tools-button-text-color: #121212; }
+  a.bin-dl {
+    display: inline-block; padding: 9px 14px; border-radius: 6px; text-decoration: none;
+    border: 1px solid var(--bs-brand-teal); color: var(--bs-accent-neon); font-weight: 700;
+  }
+  a.bin-dl:hover { border-color: var(--bs-accent-neon); }
+  .manual { margin-top: 14px; font-size: 14px; color: var(--dim); }
+  .manual code { color: var(--bs-accent-neon); }
   section { padding: 48px 0; border-bottom: 1px solid var(--rule); }
   h2 { font-stretch: var(--wide); font-weight: 800; font-size: 24px; margin: 0 0 12px; }
   p { color: var(--dim); margin: 0 0 12px; }
@@ -63,8 +70,10 @@
         <esp-web-install-button manifest="./firmware/manifest.json">
           <button slot="activate">Install VoidGunner</button>
         </esp-web-install-button>
+        <a class="bin-dl" href="./firmware/firmware-merged.bin" download="voidgunner-firmware-merged.bin">Download merged .bin</a>
         <span style="color:var(--dim);font-size:14px;">Chrome / Edge · USB</span>
       </div>
+      <p class="manual">Manual flash: <code>esptool.py --chip esp32 write_flash 0x0 firmware-merged.bin</code></p>
     </header>
 
     <section>
@@ -84,7 +93,7 @@
     </section>
 
     <footer>
-      Basalt Softworks · M5Stack Core2 · <a href="https://github.com">Source</a>
+      Basalt Softworks · M5Stack Core2 · Firmware is built by GitHub Actions and served from this page.
     </footer>
   </div>
 </body>
