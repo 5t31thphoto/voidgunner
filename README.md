@@ -23,16 +23,27 @@ text logs. You read everything off the ship and the world.
 - **Bombs:** lime lights on the belly.
 - **Score:** the only number on screen.
 
+## Hangar and meta progression (`meta.cpp`)
+
+The title screen has **LAUNCH** and **HANGAR**. Rank XP from every run raises your rank, which unlocks:
+- more starting hardpoints
+- modules for the starting loadout
+- a higher starting module level
+- extra bombs and a wingman at launch
+
+Achievements unlock 8 liveries (palette swaps across hull, plumes, drones, wingmen and halo). Reaching module level 6 in a run ("mastery") also unlocks that module. The profile is saved on the device (`vg_profile`). Details: `docs/DEV_GUIDE.md`.
+
 ## Colour language
 
 Lime and teal are **yours** (ship, shots, allies, pickups, quest objects). Plum and magenta are **hostile** (enemy lights, all enemy fire, armed hazards, boss cores). Grey is **solid**. Pickups also wear a pulsing lime halo. The slicer enforces this with its `PAL` table, so tag new sprites `hostile`, `fire` or `friendly`. Dev notes with screenshots: `docs/DEV_GUIDE.md` (or `docs/dev-guide.html`).
 
 ## Systems
 
-- **Hardpoints with FIFO auto-equip** (`game.cpp`). The sockets are left wing, right wing, nose and core, and the hull stage unlocks 2, 3 or 4 of them. Picking up a module you already carry raises its tier (up to 3). A new module with every socket full ejects the oldest back into space, where it blinks and can be caught again for 5 s. Wing sockets toe out, so where a module sits changes how it fires.
-  Modules: PULSE (fast bolts), RAIL (piercing lance), SCATTER (fan), HUNTER (homing missiles), AEGIS (shield charges), TRACTOR (magnet + tether reach).
-- **Hull evolution.** XP crystals swap the hull sprite through three stages: more hull, more sockets, and the stage-3 hull is grown (it raises the Bio Mutation tag).
+- **Pilot level (uncapped)** (`game.cpp`). XP drives everything: hull, up to 8 hardpoints (wings, nose, core, outriggers, wingtips), up to 4 trailing **option drones**, and five procedural **ascension tiers** past the three hull sprites: energy wings, outriggers, halo, seraph, void ascendant.
+- **Modules level 1–10, then stars** (`weapons.cpp`). Ten modules: PULSE, RAIL, SCATTER, HUNTER, AEGIS, TRACTOR, ARC, ORBIT, NOVA, BEAM. Each **evolves at levels 5 and 10**. A card for a module you carry levels it up. With every socket full, a new card is **broken down for parts** (hull, XP, and module XP into your weakest weapon). Nothing is swapped out.
+- **Wingmen** (rescued pilot pods, up to 4) fly in formation and scale with your level.
 - **Scroll state machine** (`world.cpp`). `CRUISE`, then `APPROACH` (the scroll eases off so a landmark comes to rest), then `LOCKED_ARENA` (scroll 0, an encounter owns the screen), then `WARP` (star streaks, biome swap). No loading screens.
+- **Depth** (`world.cpp`): six depths out from Haven Station. Space deepens with distance (nebula, planets, aurora, void motes, prismatic shifts), elites and **void lances** appear, and score climbs. An **intensity director** cycles build, peak and relief.
 - **Run director** (`world.cpp`). Each sector is a queue of chunks, `combat`, `field`, `relay`, `gates`, a set-piece, then `miniboss` / `boss` and a `fork`. World tags (Plum Hostility, Bio Mutation, Convoy Saved/Lost, Relay Hidden, Salvage, Gate Ace) weight the set-piece choice, wave makeup, loot table, fork options and boss variants.
 - **Kinetic quests** (`quest.cpp`). Each quest is a small spatial node graph, and progress shows as rings, conduits, sirens, hull welds and rising chimes:
   - *Relay chain:* shoot relays in conduit order inside the window. A wrong hit resets the chain. Success opens a cache and a hidden vault next sector.
@@ -43,6 +54,8 @@ Lime and teal are **yours** (ship, shots, allies, pickups, quest objects). Plum 
   - *Volatile tow:* haul a cargo pod through crossing mines. Towing fast overheats it.
   - *Fork:* two vortices split by a rock spine. The glow colour signposts the biome behind each one.
   - Every quest is **fail-forward**: a failure resolves and shifts the world tags instead of ending the run.
+- **The Plum Armada**: a 4-step story arc woven through each run (courier, signal, defector, flagship). **Data cards** complete star charts (every 5, counted across runs).
+- **Bosses come back bigger** each loop: satellites, a gapped shield ring, a spike crown, enrage.
 - **Bosses with structural clamps.** The Mantis Leviathan has 6 gun arms; with high Bio Mutation the arms regrow. The Plum Citadel has 4 turret pods, and launches interceptors at high Plum Hostility. The core stays shielded until enough clamps fall. HP scales to your loadout, so absurd firepower still gets a fight.
 - **Hitboxes.** A 3.5 px cockpit core takes damage. A 13 px hull radius handles pickups, tethers and triggers.
 - **Lifelines:** CORE OVERLOAD (once per sector, a killing blow leaves you at 1 hull and fires a shockwave), supply couriers when the hull runs low, guaranteed module drops after a 38 s drought, loot from every boss clamp, and a cap on enemy fire. The power curve should feel like steadily escalating overpowered fun, not attrition.

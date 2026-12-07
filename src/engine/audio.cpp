@@ -358,6 +358,34 @@ void Synth::start(const SndEvent &e) {
       chipv(1, 1300, 300, 80, 0.14f * a, d, 0.25f, 0.6f); break;
     case S_FLIP_UP:   // tractor locks on: rising wobble
       chipv(1, 280, 1300, 170, 0.18f * a, d, 0.5f, 0.6f, 0.04f, 24); break;
+    case S_ARC:       // chain lightning: metallic crackle + zip
+      chipv(4, 7000, 2500, 90, 0.16f * a, d, 0.5f, 0.8f);
+      chipv(1, 2200, 900, 70, 0.10f * a, d, 0.125f, 0.7f, 0.08f, 60); break;
+    case S_NOVA:      // radial blast: deep whump + hiss
+      chipv(2, 180, 45, 420, 0.38f * a, d);
+      chipv(3, 2500, 300, 360, 0.20f * a, d, 0.5f, 0.45f); break;
+    case S_BEAM:      // beam: a buzzy hum, re-triggered while it fires
+      chipv(1, 110, 105, 300, 0.09f * a, d, 0.3f, 0.35f, 0.03f, 18);
+      chipv(1, 221, 218, 300, 0.05f * a, d, 0.5f, 0.4f); break;
+    case S_LEVEL: {   // level up: bright rising major arpeggio
+      static const int8_t A[4] = {0, 4, 7, 12};
+      cv = chipv(1, 784, 784, 360, 0.20f * a, d, 0.25f, 0.6f);
+      chipArp(cv, A, 4, 55);
+      chipv(2, 392, 784, 300, 0.12f * a, d); break;
+    }
+    case S_SALVAGE:   // broken down for parts: ratchet clicks down
+      chipv(4, 3000, 600, 160, 0.16f * a, d, 0.5f, 0.6f);
+      chipv(1, 600, 1200, 120, 0.10f * a, d + 40 * ms, 0.125f, 0.6f); break;
+    case S_RESCUE: {  // wingman joins: fanfare figure
+      static const int8_t A[4] = {0, 7, 12, 16};
+      cv = chipv(1, 523, 523, 520, 0.20f * a, d, 0.5f, 0.6f, 0.02f, 7);
+      chipArp(cv, A, 4, 110); break;
+    }
+    case S_DATA: {    // data card: computer chirps
+      static const int8_t A[4] = {12, 0, 19, 7};
+      cv = chipv(1, 1046, 1046, 220, 0.14f * a, d, 0.125f, 0.7f);
+      chipArp(cv, A, 4, 40); break;
+    }
     case S_WARP:      // jump: long rising sweep through noise
       chipv(1, 140, 2800, 950, 0.22f * a, d, 0.5f, 0.55f, 0.03f, 14);
       chipv(3, 400, 7000, 1000, 0.18f * a, d, 0.5f, 0.5f);

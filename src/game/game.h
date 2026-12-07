@@ -2,75 +2,90 @@
 // ============================================================
 //  VOIDGUNNER — game simulation
 //  Zero-menu shmup RPG: the playfield is the interface.
-//    game.cpp   loop, player ship (hardpoints, telemetry), combat, collisions
-//    world.cpp  scroll state machine, run director (tags, chunk queue), waves, forks
-//    quest.cpp  quest node graphs (relay/gate/tether/clamp), set-pieces, bosses
-//  Pure C++11, no allocation, no platform calls: runs the same on the Core2 and
-//  in the PC harness (tools/host).
+//    game.cpp     loop, player ship controller (levels, sockets, telemetry), combat, pickups
+//    weapons.cpp  the eleven module weapons, evolutions, option drones, beams/arcs/orbit/nova
+//    world.cpp    scroll state machine, run director (tags, chunks, intensity, depth, elites)
+//    quest.cpp    quest node graphs, set-pieces, the Armada arc, bosses with escalating loops
+//    meta.cpp     persistent profile: rank, unlocks, liveries, starting loadout, the hangar
+//  Pure C++11, no allocation, no platform calls: runs the same on the Core2 and in tools/host.
 // ============================================================
 #include <stdint.h>
 #include "../engine/mathx.h"
 #include "../gen/sprites.h"
 
-#define VG_MAX_PROJ     96
-#define VG_MAX_ENEMY    24
-#define VG_MAX_PICKUP   20
-#define VG_MAX_VFX      48
+#define VG_MAX_PROJ     160
+#define VG_MAX_ENEMY    28
+#define VG_MAX_PICKUP   24
+#define VG_MAX_VFX      64
 #define VG_MAX_STARS    56
-#define VG_MAX_ALLY     3
+#define VG_MAX_ALLY     8
 #define VG_MAX_QNODE    12
-#define VG_MAX_PART     8
-#define VG_HP_SLOTS     4
-#define VG_FIELD_L      10.f
-#define VG_FIELD_R      310.f
+#define VG_MAX_PART     12
+#define VG_HP_SLOTS     8
+#define VG_MAX_OPT      4
+#define VG_MAX_BEAM     12
+#define VG_TRAIL        128
+#define VG_MAX_WINGMEN  4
 
-enum VgScene : uint8_t { VG_TITLE = 0, VG_PLAY, VG_PAUSE, VG_OVER };
+enum VgScene : uint8_t { VG_TITLE = 0, VG_HANGAR, VG_PLAY, VG_PAUSE, VG_OVER };
 
 struct VgInput {
-  bool hasTouch = false;
+  bool hasTouch = false, touchEdge = false;
   float touchX = 0, touchY = 0;
   bool btnA = false, btnB = false, btnC = false;
   bool btnAEdge = false, btnBEdge = false, btnCEdge = false;
 };
 
-// ---------------------------------------------------------------- player ship
-// Modules mount onto physical hull sockets. Same module again = tier up (stacking firepower);
-// a new module with every socket full ejects the oldest back into space (FIFO).
-enum ModType : uint8_t { MOD_NONE = 0, MOD_PULSE, MOD_RAIL, MOD_SCATTER, MOD_HUNTER, MOD_AEGIS, MOD_TRACTOR, MOD_COUNT };
-enum SlotId : uint8_t { SLOT_LWING = 0, SLOT_RWING, SLOT_NOSE, SLOT_CORE };
+// ---------------------------------------------------------------- modules
+// A module mounts on a hull socket and levels 1..10 on its own XP track; past 10 it earns stars.
+// Same module again = more module XP. A new module with every socket full is broken down for
+// hull + XP instead of throwing anything away.
+enum ModType : uint8_t {
+  MOD_NONE = 0, MOD_PULSE, MOD_RAIL, MOD_SCATTER, MOD_HUNTER, MOD_AEGIS, MOD_TRACTOR,
+  MOD_ARC, MOD_ORBIT, MOD_NOVA, MOD_BEAM, MOD_COUNT
+};
+enum SlotId : uint8_t { SLOT_LWING = 0, SLOT_RWING, SLOT_NOSE, SLOT_CORE, SLOT_LOUT, SLOT_ROUT, SLOT_LTIP, SLOT_RTIP };
+#define MOD_MAX_LEVEL 10
+#define MOD_MAX_STARS 5
 
 struct Hardpoint {
   uint8_t mod = MOD_NONE;
-  uint8_t tier = 0;          // 1..3
-  uint16_t order = 0;        // mount sequence (FIFO eject = lowest)
-  float fireCD = 0;
-  float flash = 0;           // mount / tier-up glint
+  uint8_t level = 0;         // 1..10
+  uint8_t stars = 0;         // overflow past level 10 (+damage)
+  uint16_t xp = 0;           // toward next level
+  uint16_t order = 0;
+  float fireCD = 0, flash = 0, aux = 0;
 };
 
 struct Ship {
   float x = 160, y = 196, vx = 0, vy = 0;
   bool alive = true;
-  uint8_t stage = 0;         // 0..2: hull sprite + socket count (2/3/4)
-  uint16_t xp = 0;
+  uint16_t level = 1;        // pilot level: drives hull, sockets, options and the visual tier
+  uint32_t xp = 0, xpNext = 10;
+  uint8_t stage = 0;         // hull sprite 0..2
+  uint8_t vtier = 0;         // procedural escalation past the sprites 0..5
+  uint8_t sockets = 2;       // open hardpoints (2..8)
+  uint8_t options = 0;       // trailing option drones (0..4)
+  uint8_t wingmen = 0;       // rescued pilots flying with you
   float hull = 8, hullMax = 8;
-  float shield = 0, shieldMax = 0;   // charges, from AEGIS pods
-  float shieldRegen = 0;
-  float overdrive = 0;       // 0..1 meter (core glow), A fires it when full
-  float odActive = 0;        // seconds of overdrive left (big plume, double fire)
+  float shield = 0, shieldMax = 0, shieldRegen = 0;
+  float overdrive = 0, odActive = 0;
   uint8_t bombs = 1;
-  float invuln = 0, hitFlash = 0, baseCD = 0, bombCD = 0, evolveFlash = 0;
+  float invuln = 0, hitFlash = 0, baseCD = 0, bombCD = 0, evolveFlash = 0, levelFlash = 0;
   Hardpoint hp[VG_HP_SLOTS];
   uint16_t mountSeq = 1;
-  int8_t towing = -1;        // quest node on the tractor tether
+  int8_t towing = -1;
+  float orbitAng = 0;        // ORBIT blades
+  float trailX[VG_TRAIL], trailY[VG_TRAIL];
+  uint8_t trailHead = 0;
 };
 
-// Player_Core: tiny hitbox for damage. Player_Hull: pickups, tether and proximity triggers.
 #define VG_CORE_R 3.5f
 #define VG_HULL_R 13.f
 
 // ---------------------------------------------------------------- combat entities
 enum ProjOwner : uint8_t { PO_PLAYER = 0, PO_ENEMY = 1 };
-enum ProjFlag : uint8_t { PF_PIERCE = 1, PF_HOMING = 2, PF_ALLY = 4 };
+enum ProjFlag : uint8_t { PF_PIERCE = 1, PF_HOMING = 2, PF_ALLY = 4, PF_HELIX = 8, PF_FLAK = 16, PF_CLUSTER = 32, PF_ARCHIT = 64 };
 
 struct Projectile {
   bool alive = false;
@@ -78,35 +93,38 @@ struct Projectile {
   uint16_t spr = 0;
   int16_t damage = 1;
   float x = 0, y = 0, vx = 0, vy = 0, r = 3, life = 0;
-  uint32_t hitMask = 0;      // pierce: enemies already hit
+  float bx = 0, ph = 0, amp = 0;   // helix weave
+  uint32_t hitMask = 0;
 };
 
 enum EnemyKind : uint8_t {
   EK_SCOUT = 0, EK_INTER, EK_BUG, EK_SPIDER, EK_GUNSHIP, EK_HEAVY, EK_BOUNTY,
-  EK_TURRET, EK_ROCK, EK_ROCK_S, EK_MINE,      // world-anchored: ride the scroll
+  EK_TURRET, EK_ROCK, EK_ROCK_S, EK_MINE,
   EK_BOSS1, EK_BOSS2
 };
+enum EliteFlag : uint8_t { EL_SHIELD = 1, EL_ARMOR = 2, EL_SPLIT = 4, EL_HASTE = 8 };
 
 struct Enemy {
   bool alive = false;
-  uint8_t kind = 0;
+  uint8_t kind = 0, elite = 0;
   uint16_t spr = 0;
-  bool world = false;        // moves with the scroll
-  bool huntsTarget = false;  // set-piece raider: attacks the freighter / drone / pod
-  int16_t hp = 1, maxHp = 1;
-  float x = 0, y = 0, vx = 0, vy = 0, r = 10, t = 0, fireCD = 1, flash = 0;
+  bool world = false, huntsTarget = false, courier = false;
+  int16_t hp = 1, maxHp = 1, shield = 0, shieldMax = 0;
+  float x = 0, y = 0, vx = 0, vy = 0, r = 10, t = 0, fireCD = 1, flash = 0, orbitCD = 0;
   uint8_t phase = 0, pattern = 0;
-  float ax = 0, ay = 0;      // pattern parameters
+  float ax = 0, ay = 0;
 };
 
-struct BossPart {            // StructuralClamp / turret pod: own HP, rides the boss
-  bool alive = false;
+struct BossPart {
+  bool alive = false, orbiter = false;
   float ox = 0, oy = 0, r = 8;
+  float ang = 0, orad = 0, aspd = 0;     // orbiting satellites
   int16_t hp = 0, maxHp = 0;
   float fireCD = 1, flash = 0;
+  uint8_t regrown = 0;
 };
 
-enum PickupKind : uint8_t { PU_MODULE = 0, PU_XP, PU_REPAIR, PU_BOMB, PU_CREDIT, PU_SCRAP };
+enum PickupKind : uint8_t { PU_MODULE = 0, PU_XP, PU_REPAIR, PU_BOMB, PU_CREDIT, PU_SCRAP, PU_PILOT, PU_DATA };
 
 struct Pickup {
   bool alive = false;
@@ -114,32 +132,43 @@ struct Pickup {
   float x = 0, y = 0, vx = 0, vy = 0, life = 0, cooldown = 0, bob = 0;
 };
 
-enum VfxKind : uint8_t { VFX_HIT = 0, VFX_BOOM, VFX_MUZZLE, VFX_SMOKE, VFX_SPARK, VFX_FLASH, VFX_RING, VFX_WELD };
+enum VfxKind : uint8_t { VFX_HIT = 0, VFX_BOOM, VFX_MUZZLE, VFX_SMOKE, VFX_SPARK, VFX_FLASH, VFX_RING, VFX_WELD, VFX_ARC, VFX_LEVEL, VFX_SALVAGE };
 
 struct Vfx {
   bool alive = false;
   uint8_t kind = 0, col = 0;
   float x = 0, y = 0, vx = 0, vy = 0, r = 8, life = 0, maxLife = 1;
+  float x2 = 0, y2 = 0;      // arcs: second endpoint
 };
 
-struct Ally {                // convoy escorts after a saved freighter; couriers bring rescue drops
+struct Beam {                // BEAM module lances, re-traced each fire tick
+  float x0 = 0, y0 = 0, x1 = 0, y1 = 0, w = 2, life = 0;
+};
+
+enum AllyKind : uint8_t { AK_ESCORT = 0, AK_COURIER, AK_WINGMAN };
+struct Ally {
   bool alive = false;
-  uint8_t kind = 0;          // 0 escort wingman, 1 supply courier
+  uint8_t kind = 0, slot = 0;
   bool dropped = false;
   float x = 0, y = 0, vx = 0, vy = 0, fireCD = 0, life = 0;
+};
+
+// Void lance (depth 3+): a telegraphed beam across the screen — the threat no shield or blade can
+// swat, so the deep stays white-knuckle. Warning line first, then the beam.
+#define VG_MAX_LANCE 3
+struct Lance {
+  bool alive = false, vertical = true;
+  float pos = 0, t = 0, warn = 1.1f, fire = 0.45f;
 };
 
 struct Star { float x, y, z; };
 
 // ---------------------------------------------------------------- scroll state machine
 enum ScrollState : uint8_t { SC_CRUISE = 0, SC_APPROACH, SC_LOCKED, SC_WARP };
-
 struct ScrollCtl {
   uint8_t state = SC_CRUISE;
-  float speed = 0;           // px/s the world moves down
-  float base = 46;
-  float t = 0;               // time in state
-  float lockAt = 70;         // anchor y where an approach comes to rest
+  float speed = 0, base = 46, t = 0, lockAt = 70;
+  float dist = 0;            // total distance flown this run (backdrop parallax)
 };
 
 // ---------------------------------------------------------------- run director
@@ -149,40 +178,33 @@ enum WorldTag : uint8_t {
   TAG_RELAY_HIDDEN, TAG_SALVAGE, TAG_GATE_ACE, TAG_COUNT
 };
 enum ChunkKind : uint8_t {
-  CK_COMBAT = 0, CK_FIELD, CK_RELAY, CK_GATES,     // flowing chunks
-  CK_DEFEND, CK_SALVAGE, CK_JUMPSTART, CK_TOW,      // scroll-lock set-pieces
-  CK_MINIBOSS, CK_BOSS, CK_FORK, CK_VAULT, CK_COUNT
+  CK_COMBAT = 0, CK_FIELD, CK_RELAY, CK_GATES,
+  CK_DEFEND, CK_SALVAGE, CK_JUMPSTART, CK_TOW,
+  CK_MINIBOSS, CK_BOSS, CK_FORK, CK_VAULT, CK_ARC, CK_COUNT
 };
+enum IntensityPhase : uint8_t { IP_BUILD = 0, IP_PEAK, IP_RELIEF };
 
 struct Director {
   uint8_t biome = BI_DRIFT;
   uint16_t sector = 0;
+  uint8_t depth = 0;                   // 0..5: how far out from Haven (backdrop, elites, score)
   int16_t tags[TAG_COUNT];
   uint8_t queue[12];
   uint8_t qLen = 0, qPos = 0;
   uint8_t chunk = CK_COMBAT;
-  float chunkDist = 0, chunkLen = 0;  // scrolled distance into the chunk / its length
-  float spawnT = 0;
+  float chunkDist = 0, chunkLen = 0, spawnT = 0;
   uint8_t waves = 0;
-  bool chunkBusy = false;              // set-piece / boss / fork still running
+  bool chunkBusy = false;
   uint8_t pendingBiome = 0;
+  uint8_t iphase = IP_BUILD;           // intensity director
+  float iT = 0;
+  uint8_t arcStep = 0;                 // The Plum Armada, 0..4
+  uint8_t bossCount[2];                // how many times each boss has come round (its generation)
 };
 
 // ---------------------------------------------------------------- quests
-// A quest is a small spatial state graph embedded in the playfield. Progress shows on the
-// world itself (rings, conduits, sirens, hull welds), resolution is always fail-forward.
-enum QuestKind : uint8_t { Q_NONE = 0, Q_RELAY, Q_GATES, Q_DEFEND, Q_SALVAGE, Q_JUMPSTART, Q_TOW, Q_FORK, Q_BOSS };
-enum QNodeType : uint8_t {
-  QN_RELAY = 0,   // shoot in sequence inside the time window
-  QN_GATE,        // fly between the brackets
-  QN_CELL,        // energy core: tractor-tow it
-  QN_POD,         // volatile cargo: tow it, it burns when hit
-  QN_RECEPT,      // tow receptacle
-  QN_BEACON,      // siren + segmented progress ring
-  QN_CACHE,       // sealed reward node
-  QN_WELD,        // salvage drone weld point on a hull
-  QN_VORTEX       // warp / fork vortex: fly into it
-};
+enum QuestKind : uint8_t { Q_NONE = 0, Q_RELAY, Q_GATES, Q_DEFEND, Q_SALVAGE, Q_JUMPSTART, Q_TOW, Q_FORK, Q_BOSS, Q_COURIER };
+enum QNodeType : uint8_t { QN_RELAY = 0, QN_GATE, QN_CELL, QN_POD, QN_RECEPT, QN_BEACON, QN_CACHE, QN_WELD, QN_VORTEX };
 enum QState : uint8_t { QS_IDLE = 0, QS_CUED, QS_DONE, QS_FAILED };
 enum Outcome : uint8_t { OUT_NONE = 0, OUT_SUCCESS, OUT_FAILED };
 
@@ -194,38 +216,55 @@ struct QNode {
 
 struct Quest {
   uint8_t kind = Q_NONE;
-  bool active = false;
+  bool active = false, arc = false;
   uint8_t n = 0;
   QNode nodes[VG_MAX_QNODE];
-  float progress = 0;        // 0..1, drives rings / conduits / audio pitch
-  float timer = 0, window = 0;
+  float progress = 0, timer = 0, window = 0;
   uint8_t seq = 0, need = 0, aux = 0;
   uint8_t result = OUT_NONE;
-  float resolveT = 0;        // time since resolution (outro)
-  float flash = 0;           // reset / success flash
+  float resolveT = 0, flash = 0;
 };
 
-// the protected / central entity of a set-piece
 enum SetPieceKind : uint8_t { SP_NONE = 0, SP_FREIGHTER, SP_WRECK };
 struct SetPiece {
   uint8_t kind = SP_NONE;
   bool active = false;
-  float x = 160, y = -40, vy = 0;
-  float hp = 0, hpMax = 1;
-  float repair = 0;          // 0..1 salvage weld progress
-  uint8_t state = 0;         // 0 arriving, 1 held, 2 saved/leaving, 3 destroyed
+  float x = 160, y = -40, vy = 0, hp = 0, hpMax = 1, repair = 0;
+  uint8_t state = 0;
   float t = 0;
-  // salvage drone
   bool drone = false;
   float dx = 0, dy = 0, dhp = 0;
   uint8_t weld = 0;
 };
 
-enum ToastCol : uint8_t { TC_GOOD = 0, TC_DANGER, TC_ROUTE };
-
 struct GameStats {
   uint32_t kills = 0;
-  uint16_t questsWon = 0, questsLost = 0, sectors = 0;
+  uint16_t questsWon = 0, questsLost = 0, sectors = 0, bosses = 0, freighters = 0, data = 0, pilots = 0;
+};
+
+enum ToastCol : uint8_t { TC_GOOD = 0, TC_DANGER, TC_ROUTE, TC_EPIC };
+
+// ---------------------------------------------------------------- persistent profile (meta.cpp)
+#define VG_PROFILE_MAGIC 0x56475031u   // "VGP1"
+enum Livery : uint8_t { LV_STANDARD = 0, LV_ARCTIC, LV_VERDANT, LV_COBALT, LV_SOLAR, LV_OBSIDIAN, LV_SERAPH, LV_PRISM, LV_COUNT };
+
+struct Profile {
+  uint32_t magic = VG_PROFILE_MAGIC;
+  uint32_t rankXp = 0;
+  uint16_t modUnlocked = 1u << MOD_PULSE;
+  uint16_t livUnlocked = 1u << LV_STANDARD;
+  uint8_t livery = 0, shipType = 0, fps = 0, pad0 = 0;
+  uint8_t loadout[VG_HP_SLOTS];
+  uint32_t bestScore = 0;
+  uint16_t bestSector = 0, bestLevel = 0, bosses = 0, freighters = 0, dataCards = 0, sets = 0, runs = 0, pilots = 0;
+  uint8_t arcDone = 0, pad1[3];
+};
+
+struct RunAward {            // filled at game over for the summary screen
+  uint32_t rankXp = 0;
+  uint8_t rankBefore = 0, rankAfter = 0;
+  char unlock[4][30];
+  uint8_t nUnlock = 0;
 };
 
 // ---------------------------------------------------------------- render snapshot
@@ -242,24 +281,34 @@ struct GameSnap {
   uint8_t nPickup = 0;
   Vfx vfx[VG_MAX_VFX];
   uint8_t nVfx = 0;
+  Beam beams[VG_MAX_BEAM];
+  Lance lances[VG_MAX_LANCE];
   Ally allies[VG_MAX_ALLY];
   Star stars[VG_MAX_STARS];
+  float optX[VG_MAX_OPT], optY[VG_MAX_OPT];
   Quest quest;
   SetPiece sp;
   BossPart parts[VG_MAX_PART];
   uint8_t nParts = 0;
-  int8_t bossIdx = -1;       // index into enemies[] of this snapshot
-  bool bossCoreOpen = false;
+  int8_t bossIdx = -1;
+  bool bossCoreOpen = false, bossEnraged = false;
+  uint8_t bossGen = 0;
+  float bossRing = 0;        // rotating shield ring angle (gen 3+), <0 = none
   ScrollCtl scroll;
-  uint8_t biome = 0, nextBiome = 0;
+  uint8_t biome = 0, nextBiome = 0, depth = 0;
+  uint16_t sector = 0;
   int16_t tags[TAG_COUNT];
   GameStats stats;
-  float shake = 0;
-  float bombFlash = 0;
+  float shake = 0, bombFlash = 0;
   char toast[30];
-  float toastT = 0;          // seconds left on screen
+  float toastT = 0;
   uint8_t toastCol = 0;
   bool lastStandReady = true;
+  // meta (title / hangar / game over)
+  Profile prof;
+  uint8_t rank = 0, hangarSel = 0, startSockets = 2, startLevel = 1;
+  float rankFrac = 0;
+  RunAward award;
 };
 
 class Game {
@@ -272,7 +321,7 @@ class Game {
 
   void (*soundCb)(uint8_t id, float amp, uint8_t param) = nullptr;
   void (*rumbleCb)(float s) = nullptr;
-  void (*logCb)(const char *line) = nullptr;   // host harness event log
+  void (*logCb)(const char *line) = nullptr;
 
   VgScene scene = VG_TITLE;
   uint32_t score = 0, hiScore = 0;
@@ -282,13 +331,17 @@ class Game {
   ScrollCtl scroll;
   Director dir;
   Quest quest;
+  Profile prof;
+  bool profileDirty = false;   // VgApp saves it
+  RunAward award;
 
-  // ---- shared helpers (used across game/world/quest) ----
+  // ---- shared helpers ----
   void addScore(uint32_t pts);
   void sound(uint8_t id, float amp, uint8_t param = 0);
   void rumble(float s);
   void log(const char *fmt, ...);
   void spawnVfx(float x, float y, VfxKind k, float r = 10, float vx = 0, float vy = 0, uint8_t col = 0);
+  void arcVfx(float x0, float y0, float x1, float y1);
   void burst(float x, float y, float size);
   int spawnEnemy(EnemyKind k, float x, float y, uint8_t pattern = 0);
   void killEnemy(int i, bool scored = true);
@@ -297,23 +350,32 @@ class Game {
   void dropLoot(float x, float y, int richness);
   int enemyShootAt(float x, float y, float tx, float ty, uint16_t spr, float speed, float spreadDeg = 0, int dmg = 1);
   int countEnemies(bool includeWorld) const;
-  bool worldTarget(float &tx, float &ty) const;   // what set-piece raiders shoot at
+  bool worldTarget(float &tx, float &ty) const;
+  float playerPower() const;
   void toast(const char *msg, uint8_t col = TC_GOOD, float secs = 2.2f);
-  bool firstTimes(uint8_t key, uint8_t times = 2);  // true the first N times this power-on (keeps toasts rare)
-  float playerPower() const;                      // stage + weapon tiers: bosses scale to it
+  bool firstTimes(uint8_t key, uint8_t times = 2);
+  uint8_t slotCount() const { return ship.sockets; }
+  uint8_t modLevel(uint8_t mod) const;           // highest level of a module you carry (0 = none)
+  void gainModXp(int slot, int xp);
+  void gainXp(int n);
+
+  // ---- meta (meta.cpp) ----
+  static uint8_t rankOf(uint32_t xp);
+  static uint32_t rankXpAt(uint8_t rank);
+  uint8_t rank() const { return rankOf(prof.rankXp); }
+  uint8_t startSockets() const;
+  uint8_t startLevel() const;
+  void sanitizeProfile();
 
  private:
   // game.cpp
   void stepShip(float dt);
-  void fireWeapons(float dt);
-  void fireModule(Hardpoint &h, int slot, float dt);
   void socketPos(int slot, float &x, float &y) const;
-  uint8_t slotCount() const { return (uint8_t)(2 + ship.stage); }
   void mountModule(uint8_t mod, uint8_t tier);
+  void salvageModule(uint8_t mod, uint8_t tier, float x, float y);
   void recalcShip();
-  void gainXp(int n);
   void fireBomb();
-  void playerHit(float dmg);
+  void playerHit(float dmg, bool pierceShield = false);
   void stepProjectiles(float dt);
   void stepEnemies(float dt);
   void enemyAI(int i, float dt);
@@ -323,6 +385,21 @@ class Game {
   void stepAllies(float dt);
   void checkCollisions();
   int allocProj();
+  int enemyShots() const;
+  void lifelines(float dt);
+  void shockwave(float x, float y, int dmg);
+  void addWingman();
+  void makeElite(int i);
+  // weapons.cpp
+  void fireWeapons(float dt);
+  void fireModule(Hardpoint &h, float sx, float sy, float toe, float dmgMul, float dt, bool option);
+  void stepOptions(float dt);
+  void optionPos(int k, float &x, float &y) const;
+  void stepOrbit(float dt);
+  void projectileExpired(Projectile &p);
+  void projectileHit(Projectile &p, int enemyIdx);
+  int nearestEnemy(float x, float y, float maxD, uint32_t skipMask) const;
+  int shootPlayer(uint16_t spr, float x, float y, float angDeg, float spd, int dmg, float r, float life, uint8_t flags);
   // world.cpp
   void stepScroll(float dt);
   void beginApproach(float lockAt);
@@ -337,19 +414,28 @@ class Game {
   void spawnTurretPost();
   uint8_t pickWeighted(const uint8_t *opts, const float *w, int n);
   void callAllies();
+  float intensity() const;
+  float hpScale() const;
   // quest.cpp
   void questStart(uint8_t kind);
   void questStep(float dt);
   void questResolve(uint8_t outcome);
-  void questOnShot(int p);                        // player projectile vs quest nodes
+  void questOnShot(int p);
   int addNode(uint8_t type, float x, float y, float r);
   void stepTether(float dt);
   void stepSetPiece(float dt);
   bool setPieceHit(float x, float y, float r, float dmg);
-  void bossStart(EnemyKind k);
+  void bossStart(EnemyKind k, uint8_t extraGen = 0);
   void bossStep(float dt);
   bool bossShot(int p);
   void bossPartDestroyed(int k);
+  void arcAdvance();
+  // meta.cpp
+  void hangarInput(const VgInput &in);
+  void applyLoadout();
+  void finishRun();
+  void unlockNote(const char *s);
+  void checkLiveries();
 
   VgInput pin;
   Rng rng;
@@ -357,23 +443,47 @@ class Game {
   Enemy enemies[VG_MAX_ENEMY];
   Pickup pickups[VG_MAX_PICKUP];
   Vfx vfx[VG_MAX_VFX];
+  Beam beams[VG_MAX_BEAM];
+  Lance lances[VG_MAX_LANCE];
+  float lanceT = 0;
+  void stepLances(float dt);
   Star stars[VG_MAX_STARS];
   Ally allies[VG_MAX_ALLY];
   SetPiece sp;
   BossPart parts[VG_MAX_PART];
   uint8_t nParts = 0;
   int8_t bossIdx = -1;
-  bool bossCoreOpen = false;
+  bool bossCoreOpen = false, bossEnraged = false;
+  uint8_t bossGen = 0;
+  float bossRing = -1;
   float time = 0, comboTimer = 0, shake = 0, bombFlash = 0;
+  uint16_t combo = 0;
+  float overTimer = 0;
   char toastMsg[30];
   float toastT = 0;
   uint8_t toastCol = 0;
-  uint8_t seenCount[32];     // toast "first N times" counters; not reset between runs
-  bool lastStand = true;     // CORE OVERLOAD: one save per sector
-  float rescueCD = 0, lastModuleT = 0;
-  int enemyShots() const;
-  void lifelines(float dt);
-  void shockwave(float x, float y, int dmg);
-  uint16_t combo = 0;
-  float overTimer = 0;
+  uint8_t seenCount[40];
+  bool lastStand = true;
+  float rescueCD = 0, lastModuleT = 0, trailT = 0;
+  uint8_t hangarSel = 0;
 };
+
+// ---------------------------------------------------------------- shared tables + hangar layout
+extern const char *VG_MOD_NAME[MOD_COUNT];
+extern const char *VG_MOD_DESC[MOD_COUNT];
+extern const char *VG_LIVERY_NAME[LV_COUNT];
+extern const char *VG_LIVERY_REQ[LV_COUNT];
+const char *vgRankRewardText(uint8_t rank, char *buf, int n);   // what reaching `rank` gives
+
+// hangar: ship preview at 3x, centre (106,124); sockets beyond the hull sit on pylons
+static inline void vgHangarSocket(int slot, int &x, int &y) {
+  static const int8_t P[VG_HP_SLOTS][2] = {{-27, 12}, {27, 12}, {0, -33}, {0, 24}, {-66, 18}, {66, 18}, {-90, -6}, {90, -6}};
+  x = 106 + P[slot][0]; y = 124 + P[slot][1];
+}
+#define VG_HANGAR_BACK_X0 6
+#define VG_HANGAR_BACK_X1 86
+#define VG_HANGAR_LAUNCH_X0 226
+#define VG_HANGAR_LAUNCH_X1 314
+#define VG_HANGAR_BTN_Y0 208
+#define VG_HANGAR_LIV_Y0 36
+#define VG_HANGAR_LIV_Y1 92

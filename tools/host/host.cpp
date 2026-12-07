@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <string>
+#include <chrono>
 #include "../../src/game/vg_app.h"
 #include "../../src/engine/plat.h"
 #include "../../src/engine/render.h"
@@ -163,10 +164,28 @@ int main(int argc, char **argv) {
   unsigned totalSectors = 0;
   VgScene prevScene = VG_PLAY;
 
-  if (frames) {   // title screen
-    app.snapshot(snap); renderer.begin(snap, 0.7f);
-    for (int y = 0; y < SCR_H; y += 40) { Surface sf; sf.px = fb + y * SCR_W; sf.y0 = y; sf.h = 40; renderer.strip(sf, snap); }
-    char path[512]; snprintf(path, sizeof(path), "%s/title.ppm", outdir); writePPM(path, fb);
+  if (getenv("VG_DEMO_PROFILE")) {   // a veteran profile, for hangar screenshots
+    Profile &p = app.game.prof;
+    p.rankXp = Game::rankXpAt(13) + 600; p.livUnlocked = 0x3F; p.livery = LV_SERAPH;
+    p.bestScore = 7217910; p.bestSector = 19; p.bestLevel = 48; p.runs = 14; p.sets = 2; p.bosses = 23; p.freighters = 9; p.arcDone = 1;
+    uint8_t lo[8] = {MOD_PULSE, MOD_RAIL, MOD_ARC, MOD_AEGIS, MOD_HUNTER, MOD_SCATTER, 0, 0};
+    memcpy(p.loadout, lo, 8);
+    p.modUnlocked = 0x07FF;
+    app.game.sanitizeProfile();
+  }
+  if (frames) {   // title + hangar screens
+    auto shoot = [&](const char *name) {
+      app.snapshot(snap); renderer.begin(snap, 0.7f);
+      for (int y = 0; y < SCR_H; y += 40) { Surface sf; sf.px = fb + y * SCR_W; sf.y0 = y; sf.h = 40; renderer.strip(sf, snap); }
+      char path[512]; snprintf(path, sizeof(path), "%s/%s.ppm", outdir, name); writePPM(path, fb);
+    };
+    shoot("title");
+    RawInput in; in.btnC = true; app.input(in); in.btnC = false; app.input(in);
+    // select the nose socket so the info panel has something to say
+    in.n = 1; in.t[0].down = true; int hx, hy; vgHangarSocket(2, hx, hy); in.t[0].x = (int16_t)hx; in.t[0].y = (int16_t)hy;
+    app.input(in); in.n = 0; in.t[0].down = false; app.input(in);
+    shoot("hangar");
+    in.btnB = true; app.input(in); in.btnB = false; app.input(in);
   }
   // launch
   { RawInput in; in.btnA = true; app.input(in); in.btnA = false; app.input(in); }
@@ -205,10 +224,13 @@ int main(int argc, char **argv) {
       if (frames && frameEvery > 0 && (frame % frameEvery) == 0 && t >= framesFrom) {
         app.snapshot(snap);
         renderer.begin(snap, rendDt * frameEvery);
+        auto t0 = std::chrono::steady_clock::now();
         for (int y = 0; y < SCR_H; y += 40) {
           Surface sf; sf.px = fb + y * SCR_W; sf.y0 = y; sf.h = 40;
           renderer.strip(sf, snap);
         }
+        double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+        if (getenv("VG_PERF")) printf("PERF t=%.0f render_us=%.0f proj=%d enemies=%d vfx=%d\n", t, us, snap.nProj, snap.nEnemy, snap.nVfx);
         char path[512];
         snprintf(path, sizeof(path), "%s/f_%05d.ppm", outdir, frame);
         writePPM(path, fb);

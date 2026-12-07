@@ -38,7 +38,7 @@ REQUIRED = [
     "ebolt_m", "ebolt_p", "eorb_m", "eorb_p", "eorb_v", "eswirl", "ebeam",
     # pickups
     "pk_pulse", "pk_rail", "pk_scatter", "pk_hunter", "pk_aegis", "pk_tractor",
-    "pk_repair", "pk_bomb", "pk_credit", "pk_xp_s", "pk_xp_m", "pk_xp_l",
+    "pk_repair", "pk_bomb", "pk_credit", "pk_data", "pk_xp_s", "pk_xp_m", "pk_xp_l",
     # world + quests
     "rock_0", "rock_1", "rock_2", "rock_s", "turret_a", "turret_b", "mine_a", "mine_hot",
     "scrap_0", "scrap_1", "scrap_2", "relay_off", "relay_cue", "relay_on",

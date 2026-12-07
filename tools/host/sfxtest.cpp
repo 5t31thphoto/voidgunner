@@ -22,8 +22,10 @@ int main() {
     {S_UI_OK, "10_module_mount", 0, 400}, {S_RUBBER, "11_shield_absorb", 0, 400}, {S_DRAIN, "12_hull_hit", 0, 500},
     {S_TILT, "13_alarm", 0, 600}, {S_TARGET, "14_bomb_pickup", 0, 400}, {S_STEP, "15_progress_step", 24, 300},
     {S_GATE, "16_tether_snap", 0, 300}, {S_FLIP_UP, "17_tether_lock", 0, 400}, {S_WARP, "18_warp", 0, 1400},
-    {S_JINGLE_START, "19_jingle_start", 0, 2000}, {S_JINGLE_AWARD, "20_jingle_award", 0, 2000},
-    {S_JINGLE_BIG, "21_jingle_big", 0, 2500}, {S_JINGLE_OVER, "22_jingle_over", 0, 2500},
+    {S_ARC, "19_arc", 0, 300}, {S_NOVA, "20_nova", 0, 600}, {S_BEAM, "21_beam", 0, 400}, {S_LEVEL, "22_level_up", 0, 600},
+    {S_SALVAGE, "23_salvage", 0, 400}, {S_RESCUE, "24_wingman", 0, 800}, {S_DATA, "25_data_card", 0, 400},
+    {S_JINGLE_START, "26_jingle_start", 0, 2000}, {S_JINGLE_AWARD, "27_jingle_award", 0, 2000},
+    {S_JINGLE_BIG, "28_jingle_big", 0, 2500}, {S_JINGLE_OVER, "29_jingle_over", 0, 2500},
   };
   if (system("mkdir -p tools/out/sfx")) {}
   static int16_t buf[SYNTH_RATE * 3];

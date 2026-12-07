@@ -4,8 +4,9 @@
 // quest never ends the run; it resolves and nudges the run director's world tags instead.
 #include "game.h"
 #include "../engine/audio.h"
+#include <stdio.h>
 
-static const char *Q_NAME[] = {"none", "relay", "gates", "defend", "salvage", "jumpstart", "tow", "fork", "boss"};
+static const char *Q_NAME[] = {"none", "relay", "gates", "defend", "salvage", "jumpstart", "tow", "fork", "boss", "courier"};
 
 int Game::addNode(uint8_t type, float x, float y, float r) {
   if (quest.n >= VG_MAX_QNODE) return -1;
@@ -29,12 +30,25 @@ void Game::questStart(uint8_t kind) {
   quest.kind = kind; quest.active = true;
   ship.towing = -1;
   int sec = dir.sector;
+  bool arcQ = dir.chunk == CK_ARC;   // the Armada versions are longer and meaner
   switch (kind) {
+    case Q_COURIER: {
+      int e = spawnEnemy(EK_INTER, rng.f01() < 0.5f ? 60.f : 260.f, -20);
+      if (e >= 0) {
+        Enemy &c = enemies[e];
+        c.courier = true; c.elite = EL_SHIELD;
+        c.hp = c.maxHp = (int16_t)(c.hp * 3);
+        c.shield = c.shieldMax = (int16_t)(c.maxHp / 2);
+      }
+      for (int k = 0; k < 2; k++) spawnEnemy(EK_BOUNTY, 80.f + k * 160.f, -50.f);
+      break;
+    }
     case Q_RELAY: {
       // 3-5 relays scroll in; the conduit order is not top-to-bottom, so the player has to
       // line up under the cued relay without clipping another one first
       int n = 3 + (sec >= 2 ? 1 : 0) + (sec >= 5 ? 1 : 0);
-      uint8_t ord[5] = {0, 1, 2, 3, 4};
+      if (n > 6) n = 6;
+      uint8_t ord[6] = {0, 1, 2, 3, 4, 5};
       for (int i = n - 1; i > 0; i--) { int j = rng.next() % (i + 1); uint8_t t = ord[i]; ord[i] = ord[j]; ord[j] = t; }
       float px = rng.range(60, 260);
       for (int i = 0; i < n; i++) {
@@ -45,7 +59,7 @@ void Game::questStart(uint8_t kind) {
       }
       int c = addNode(QN_CACHE, rng.range(100, 220), -24.f - n * 34.f - 30.f, 10);
       (void)c;
-      quest.need = (uint8_t)n; quest.window = 7.f + n;
+      quest.need = (uint8_t)n; quest.window = 7.f + n + (arcQ ? 6.f : 0.f);
       break;
     }
     case Q_GATES: {
@@ -62,9 +76,9 @@ void Game::questStart(uint8_t kind) {
     case Q_DEFEND: {
       sp = SetPiece();
       sp.kind = SP_FREIGHTER; sp.active = true; sp.x = 160; sp.y = -30;
-      sp.hpMax = sp.hp = 20.f + sec * 2.5f;
+      sp.hpMax = sp.hp = (20.f + sec * 2.5f) * (arcQ ? 1.5f : 1.f);
       addNode(QN_BEACON, sp.x, sp.y - 16, 12);
-      quest.window = 24.f + (sec > 4 ? 4 : sec);
+      quest.window = 24.f + (sec > 4 ? 4 : sec) + (arcQ ? 8.f : 0.f);
       beginApproach(64);
       sound(S_TILT, 0.3f);
       break;
@@ -156,6 +170,7 @@ void Game::questResolve(uint8_t outcome) {
       if (ok) {
         sp.state = 2; sp.t = 0;
         dir.tags[TAG_CONVOY_SAVED]++;
+        stats.freighters++;
         callAllies();
         spawnPickup(cx, cy + 20, PU_MODULE, (uint8_t)(1 + rng.next() % (MOD_COUNT - 1)), 1);
         spawnPickup(cx - 20, cy + 20, PU_REPAIR);
@@ -212,8 +227,15 @@ void Game::questResolve(uint8_t outcome) {
       }
       releaseLock();
       break;
+    case Q_COURIER:
+      if (!ok) sound(S_DRAIN, 0.5f);
+      break;
     case Q_BOSS:
       if (ok) {
+        stats.bosses++;
+        // the boss's heart upgrades every weapon you carry
+        for (int s = 0; s < slotCount(); s++) if (ship.hp[s].mod) gainModXp(s, 3 + bossGen);
+        spawnPickup(cx + 20, cy, PU_DATA);
         for (int k = 0; k < 2; k++) spawnPickup(cx - 14 + k * 28, cy, PU_MODULE, (uint8_t)(1 + rng.next() % (MOD_COUNT - 1)), 2);
         for (int k = 0; k < 4; k++) spawnPickup(cx + rng.range(-30, 30), cy + rng.range(-10, 10), PU_XP, 0, 2);
         spawnPickup(cx, cy + 16, PU_REPAIR);
@@ -223,9 +245,10 @@ void Game::questResolve(uint8_t outcome) {
     default: break;
   }
   ship.towing = -1;
+  if (quest.arc) { if (ok) arcAdvance(); else toast("ARMADA: TRY AGAIN NEXT SECTOR", TC_DANGER, 2.4f); }
   {
-    static const char *WIN[] = {"", "CACHE OPEN", "GATE ACE", "FREIGHTER SAVED", "HULL SALVAGED", "GATE LIT - FLY IN!", "DELIVERED", "", ""};
-    static const char *LOSE[] = {"", "ALARM TRIPPED", "", "FREIGHTER LOST", "DRONE LOST", "GATE COLLAPSED", "POD LOST", "", ""};
+    static const char *WIN[] = {"", "CACHE OPEN", "GATE ACE", "FREIGHTER SAVED", "HULL SALVAGED", "GATE LIT - FLY IN!", "DELIVERED", "", "", "COURIER DOWN"};
+    static const char *LOSE[] = {"", "ALARM TRIPPED", "", "FREIGHTER LOST", "DRONE LOST", "GATE COLLAPSED", "POD LOST", "", "", "COURIER ESCAPED"};
     const char *m = ok ? WIN[quest.kind] : LOSE[quest.kind];
     if (m[0]) toast(m, ok ? TC_GOOD : TC_DANGER, 2.0f);
   }
@@ -486,6 +509,12 @@ void Game::questStep(float dt) {
       } else if (q.timer > q.window) questResolve(OUT_FAILED);
       break;
     }
+    case Q_COURIER: {
+      bool alive = false;
+      for (int i = 0; i < VG_MAX_ENEMY; i++) if (enemies[i].alive && enemies[i].courier) alive = true;
+      if (!alive) questResolve(OUT_FAILED);   // (a kill resolves it as a success first)
+      break;
+    }
     case Q_FORK: {
       if (scroll.state == SC_CRUISE && q.nodes[0].y > 30) scroll.speed = fminf(scroll.speed, scroll.base * 0.7f);
       for (int i = 0; i < q.n; i++) {
@@ -512,7 +541,7 @@ void Game::questStep(float dt) {
 void Game::stepTether(float dt) {
   if (!quest.active || quest.result != OUT_NONE || !ship.alive) { if (!quest.active) ship.towing = -1; return; }
   float reach = 30.f;
-  for (int i = 0; i < slotCount(); i++) if (ship.hp[i].mod == MOD_TRACTOR) reach = fmaxf(reach, 36.f + 12.f * ship.hp[i].tier);
+  for (int i = 0; i < slotCount(); i++) if (ship.hp[i].mod == MOD_TRACTOR) reach = fmaxf(reach, 36.f + 4.f * ship.hp[i].level);
   if (ship.towing < 0) {
     for (int i = 0; i < quest.n; i++) {
       QNode &n = quest.nodes[i];
@@ -607,16 +636,31 @@ void Game::questOnShot(int pi) {
 }
 
 // ---------------------------------------------------------------- bosses with structural clamps
-void Game::bossStart(EnemyKind k) {
+void Game::arcAdvance() {
+  dir.arcStep++;
+  if (dir.arcStep >= 4) {
+    toast("ARMADA BROKEN", TC_EPIC, 3.2f);
+    if (!prof.arcDone) { prof.arcDone = 1; profileDirty = true; }
+    for (int s = 0; s < slotCount(); s++) if (ship.hp[s].mod) gainModXp(s, 10);
+    addWingman();
+    checkLiveries();
+    log("armada arc complete");
+  } else log("armada arc -> step %d", dir.arcStep);
+}
+
+void Game::bossStart(EnemyKind k, uint8_t extraGen) {
   int i = spawnEnemy(k, 160, -70);
   if (i < 0) { for (int j = 0; j < VG_MAX_ENEMY; j++) if (enemies[j].kind < EK_BOSS1 && enemies[j].alive) { enemies[j].alive = false; break; } i = spawnEnemy(k, 160, -70); }
   if (i < 0) return;
   bossIdx = (int8_t)i;
   int sec = dir.sector;
   Enemy &b = enemies[i];
-  nParts = 0; bossCoreOpen = false;
-  // the firepower is meant to get absurd; bosses are built for whatever the player is flying
-  float scale = 1.f + playerPower() * 0.3f;   // keeps pace, but the player still out-scales it
+  nParts = 0; bossCoreOpen = false; bossEnraged = false; bossRing = -1;
+  // each time a boss comes back it returns bigger: more parts, satellites, a shield ring, an enrage
+  uint8_t &cnt = dir.bossCount[k == EK_BOSS1 ? 0 : 1];
+  if (cnt < 250) cnt++;
+  bossGen = (uint8_t)(cnt + extraGen);
+  float scale = (1.f + playerPower() * 0.3f) * (1.f + (bossGen - 1) * 0.22f);
   if (k == EK_BOSS1) {
     // Mantis Leviathan: six gun-arms clamp a shielded core
     static const int8_t A[6][2] = {{-27, -29}, {27, -29}, {-37, 1}, {37, 1}, {-30, 17}, {30, 17}};
@@ -638,13 +682,32 @@ void Game::bossStart(EnemyKind k) {
     }
     b.hp = b.maxHp = (int16_t)((100 + sec * 10) * scale);
   }
+  int partHp = parts[0].maxHp;
+  if (bossGen >= 2) {   // orbiting satellite turrets
+    int ns = bossGen >= 5 ? 4 : 2;
+    for (int a = 0; a < ns && nParts < VG_MAX_PART; a++) {
+      BossPart &p = parts[nParts++];
+      p = BossPart();
+      p.alive = true; p.orbiter = true; p.r = 8;
+      p.ang = a * 6.2832f / ns; p.orad = 66; p.aspd = 0.8f + bossGen * 0.05f;
+      p.hp = p.maxHp = (int16_t)(partHp * 0.6f); p.fireCD = 1.5f + a * 0.5f;
+    }
+  }
+  if (bossGen >= 3) bossRing = 0;   // a segmented shield ring with gaps, rotating
+  if (b.maxHp > 30000) b.hp = b.maxHp = 30000;
   quest = Quest();
   quest.kind = Q_BOSS; quest.active = true;
   scroll.state = SC_LOCKED; scroll.t = 0;
-  toast(k == EK_BOSS1 ? "MANTIS LEVIATHAN" : "PLUM CITADEL", TC_DANGER, 2.6f);
+  {
+    static const char *MK[6] = {"", "", " MK II", " MK III", " MK IV", " OMEGA"};
+    char b2[30];
+    if (dir.chunk == CK_ARC) snprintf(b2, sizeof(b2), "ARMADA FLAGSHIP");
+    else snprintf(b2, sizeof(b2), "%s%s", k == EK_BOSS1 ? "MANTIS LEVIATHAN" : "PLUM CITADEL", MK[bossGen > 5 ? 5 : bossGen]);
+    toast(b2, TC_DANGER, 2.6f);
+  }
   sound(S_JINGLE_BIG, 0.7f);
   rumble(0.5f);
-  log("BOSS %s (parts %d x %d hp, core %d, power %.0f)", k == EK_BOSS1 ? "Mantis Leviathan" : "Plum Citadel", nParts, parts[0].hp, b.hp, playerPower());
+  log("BOSS %s gen %d (parts %d x %d hp, core %d, power %.0f)", k == EK_BOSS1 ? "Mantis Leviathan" : "Plum Citadel", bossGen, nParts, parts[0].hp, b.hp, playerPower());
 }
 
 void Game::bossPartDestroyed(int k) {
@@ -692,6 +755,24 @@ void Game::bossStep(float dt) {
   if (b.y < 62) b.vy = 34; else { b.vy = sinf(b.t * 0.7f) * 6.f; b.vx = sinf(b.t * 0.42f) * 48.f; }
   b.x = clampf(b.x, 70, 250);
   bool lev = b.kind == EK_BOSS1;
+  for (int k = 0; k < nParts; k++) {   // satellites ride an ellipse around the hull
+    BossPart &p = parts[k];
+    if (!p.orbiter) continue;
+    p.ang += p.aspd * dt;
+    p.ox = cosf(p.ang) * p.orad; p.oy = sinf(p.ang) * p.orad * 0.55f + 6;
+  }
+  if (bossRing >= 0) bossRing += dt * (0.9f + bossGen * 0.08f) * (bossEnraged ? 1.6f : 1.f);
+  if (bossGen >= 4 && bossCoreOpen && !bossEnraged) {
+    bossEnraged = true;
+    toast("ENRAGED", TC_DANGER, 1.8f);
+    sound(S_ALARM, 0.6f);
+    shake = 1.f;
+  }
+  if (bossEnraged && fmodf(b.t, 0.22f) < dt && ship.alive && fmodf(b.t, 6.3f) <= 4.5f) {
+    // enraged spiral
+    float a = b.t * 3.1f;
+    enemyShootAt(b.x, b.y, b.x + cosf(a) * 10, b.y + sinf(a) * 10, SPR_EORB_V, 100);
+  }
   int alive = 0;
   for (int k = 0; k < nParts; k++) {
     BossPart &p = parts[k];
@@ -700,9 +781,9 @@ void Game::bossStep(float dt) {
     if (!p.alive) {
       if (rng.f01() < dt * 5) spawnVfx(px + rng.range(-3, 3), py, VFX_SMOKE, 3, rng.range(-6, 6), -18);
       // a mutated Leviathan grows its arms back
-      if (lev && dir.tags[TAG_BIO_MUTATION] >= 3 && p.maxHp > 0) {
+      if (lev && dir.tags[TAG_BIO_MUTATION] >= 3 && !p.regrown && !p.orbiter) {
         p.fireCD -= dt;
-        if (p.fireCD < -14.f) { p.alive = true; p.hp = p.maxHp / 2; p.maxHp = -p.maxHp; p.fireCD = 1; burst(px, py, 10); log("leviathan arm regrows"); }
+        if (p.fireCD < -14.f) { p.alive = true; p.hp = p.maxHp / 2; p.regrown = 1; p.fireCD = 1; burst(px, py, 10); log("leviathan arm regrows"); }
       }
       continue;
     }
@@ -752,6 +833,14 @@ bool Game::bossShot(int pi) {
   Projectile &p = projs[pi];
   Enemy &b = enemies[bossIdx];
   if (!b.alive) return false;
+  if (bossRing >= 0) {   // the shield ring soaks shots except through its three gaps
+    float dx = p.x - b.x, dy = (p.y - b.y) / 0.8f, d = sqrtf(dx * dx + dy * dy);
+    if (d > 50 && d < 58) {
+      float a = atan2f(dy, dx) - bossRing;
+      a = fmodf(a, 2.0944f); if (a < 0) a += 2.0944f;   // three segments of 120 degrees
+      if (a > 0.6f) { spawnVfx(p.x, p.y, VFX_SPARK, 1, 0, 30, 0); p.alive = false; return true; }
+    }
+  }
   for (int k = 0; k < nParts; k++) {
     BossPart &bp = parts[k];
     if (!bp.alive) continue;

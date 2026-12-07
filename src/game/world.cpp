@@ -4,7 +4,23 @@
 #include <stdio.h>
 
 static const char *CK_NAME[CK_COUNT] = {"combat", "field", "relay", "gates", "defend", "salvage",
-                                        "jumpstart", "tow", "miniboss", "boss", "fork", "vault"};
+                                        "jumpstart", "tow", "miniboss", "boss", "fork", "vault", "arc"};
+static const char *DEPTH_NAME[6] = {"NEAR SPACE", "THE DRIFTLANDS", "NEBULA BELT", "THE DEEP", "VOID SHALLOWS", "VOID HEART"};
+
+// enemy toughness out from Haven: gentle early, steep in the deep (the player out-scales it anyway)
+float Game::hpScale() const {
+  float s = (float)dir.sector;
+  return 1.f + 0.16f * s + 0.012f * s * s;
+}
+
+// intensity director: build -> peak -> relief, so the run breathes
+float Game::intensity() const {
+  switch (dir.iphase) {
+    case IP_BUILD: return 0.8f + 0.45f * clampf(dir.iT / 28.f, 0, 1);
+    case IP_PEAK: return 1.6f;
+    default: return 0.45f;
+  }
+}
 static const char *BI_NAME[BI_COUNT] = {"drift", "plum", "hive"};
 
 // ================================================================ ScrollController
@@ -79,6 +95,14 @@ uint8_t Game::pickWeighted(const uint8_t *opts, const float *w, int n) {
 
 void Game::planSector() {
   lastStand = true;   // CORE OVERLOAD recharges every sector
+  uint8_t s = (uint8_t)(dir.sector > 255 ? 255 : dir.sector);
+  uint8_t depth = s < 3 ? 0 : s < 6 ? 1 : s < 9 ? 2 : s < 12 ? 3 : s < 16 ? 4 : 5;
+  if (depth != dir.depth) {
+    dir.depth = depth;
+    char b[30]; snprintf(b, sizeof(b), "DEPTH %d: %s", depth + 1, DEPTH_NAME[depth]);
+    toast(b, TC_EPIC, 3.0f);
+    log("depth -> %d", depth);
+  }
   const int16_t *T = dir.tags;
   uint8_t b = dir.biome;
   dir.qLen = 0; dir.qPos = 0;
@@ -105,6 +129,8 @@ void Game::planSector() {
   float wLate[4] = {1.5f, 1.2f, 1.2f, 0.6f + dir.sector * 0.25f + T[TAG_PLUM_HOSTILITY] * 0.2f};
 
   dir.queue[dir.qLen++] = CK_COMBAT;
+  // The Plum Armada: a four-step story arc woven through the run (a failed step comes back)
+  if (dir.arcStep < 4 && dir.sector >= 2 + dir.arcStep * 2) dir.queue[dir.qLen++] = CK_ARC;
   uint8_t m = pickWeighted(mid, wMid, 3);
   dir.queue[dir.qLen++] = m;
   dir.queue[dir.qLen++] = CK_COMBAT;
@@ -128,7 +154,7 @@ void Game::startChunk(uint8_t ck) {
   dir.waves = 0;
   dir.chunkBusy = false;
   switch (ck) {
-    case CK_COMBAT: dir.chunkLen = 820; break;
+    case CK_COMBAT: dir.chunkLen = 820 + (dir.sector > 10 ? 10 : dir.sector) * 30; break;
     case CK_FIELD: dir.chunkLen = 700; break;
     case CK_VAULT: dir.chunkLen = 420; break;
     default: dir.chunkLen = 120; break;
@@ -151,6 +177,19 @@ void Game::startChunk(uint8_t ck) {
       dir.chunkBusy = true;
       break;
     }
+    case CK_ARC: {
+      static const char *ARC_T[4] = {"ARMADA 1/4: STOP THE COURIER", "ARMADA 2/4: CUT THEIR SIGNAL",
+                                     "ARMADA 3/4: SAVE THE DEFECTOR", "ARMADA 4/4: THE FLAGSHIP"};
+      dir.chunkBusy = true;
+      if (dir.arcStep == 0) questStart(Q_COURIER);
+      else if (dir.arcStep == 1) questStart(Q_RELAY);
+      else if (dir.arcStep == 2) questStart(Q_DEFEND);
+      else bossStart(EK_BOSS2, 2);
+      quest.arc = true;
+      toast(ARC_T[dir.arcStep], TC_EPIC, 3.0f);
+      log("armada arc step %d", dir.arcStep);
+      break;
+    }
     case CK_MINIBOSS: {
       // a heavy with an escort screen; the scroll holds until it is down
       int h = spawnEnemy(EK_HEAVY, 160, -30);
@@ -167,6 +206,7 @@ void Game::startChunk(uint8_t ck) {
       int q = 0;
       for (int s = 0; s < 3; s++) { spawnPickup(rng.range(60, 260), -40.f - s * 30, PU_CREDIT); q++; }
       spawnPickup(160, -60, PU_MODULE, (uint8_t)(1 + rng.next() % (MOD_COUNT - 1)), 2);
+      spawnPickup(120, -80, PU_DATA);
       sound(S_JINGLE_AWARD, 0.5f);
       toast("HIDDEN VAULT", TC_GOOD);
       break;
@@ -177,6 +217,19 @@ void Game::startChunk(uint8_t ck) {
 
 void Game::stepDirector(float dt) {
   dir.chunkDist += scroll.speed * dt;
+  scroll.dist += scroll.speed * dt;
+  // intensity cycle
+  dir.iT += dt;
+  float len = dir.iphase == IP_BUILD ? 30.f : dir.iphase == IP_PEAK ? 14.f : 9.f;
+  if (dir.iT >= len) {
+    dir.iT = 0;
+    dir.iphase = (uint8_t)((dir.iphase + 1) % 3);
+    if (dir.iphase == IP_PEAK && dir.sector >= 1 && firstTimes(25, 2)) toast("INCOMING", TC_DANGER, 1.6f);
+    if (dir.iphase == IP_RELIEF && scroll.state == SC_CRUISE) {
+      // the breather pays out: a drift of crystals
+      for (int k = 0; k < 4 + dir.depth; k++) spawnPickup(rng.range(30, 290), -10.f - k * 14.f, PU_XP, 0, (uint8_t)(k % 3 == 0 ? 2 : 1));
+    }
+  }
   stepChunk(dt);
   if (scroll.state == SC_WARP) return;
   if (dir.chunkBusy || dir.chunkDist < dir.chunkLen) return;
@@ -197,10 +250,11 @@ void Game::stepChunk(float dt) {
   switch (dir.chunk) {
     case CK_COMBAT: {
       if (dir.chunkDist > dir.chunkLen) break;
-      int cap = 8 + (sec > 8 ? 8 : sec);
+      float in = intensity();
+      int cap = (int)((8 + (sec > 10 ? 10 : sec)) * (0.6f + 0.4f * in));
       if (dir.spawnT <= 0 && countEnemies(false) < cap) {
         spawnWave();
-        dir.spawnT = clampf(2.6f - sec * 0.14f, 1.1f, 2.6f);
+        dir.spawnT = clampf(2.6f - sec * 0.12f, 1.0f, 2.6f) / in;
       }
       // ambient world dressing by biome
       if (rng.f01() < dt * (dir.biome == BI_DRIFT ? 0.35f : 0.15f)) spawnField(1);
@@ -250,9 +304,14 @@ void Game::spawnWave() {
   else                    { float t[6] = {2, 0.5f, 4.f + T[TAG_BIO_MUTATION] * 0.3f, 3, 0, sec >= 2 ? 0.5f : 0}; for (int i = 0; i < 6; i++) w[i] = t[i]; }
   if (dir.waves < 2 && sec == 0) { w[4] = 0; w[5] = 0; }
   EnemyKind k = (EnemyKind)pickWeighted(K, w, 6);
+  // a stranded pilot now and then: grab the pod and your squadron grows
+  if (dir.sector >= 1 && ship.wingmen < VG_MAX_WINGMEN && rng.f01() < 0.018f + dir.depth * 0.004f) {
+    spawnPickup(rng.range(40, 280), -14, PU_PILOT);
+    if (firstTimes(26, 2)) toast("PILOT POD: GRAB IT", TC_GOOD, 2.2f);
+  }
   int n = 1;
   switch (k) {
-    case EK_SCOUT: n = 3 + (int)(rng.f01() * (sec >= 2 ? 3 : 2)); break;
+    case EK_SCOUT: n = 3 + (int)(rng.f01() * (sec >= 2 ? 3 : 2)) + (dir.iphase == IP_PEAK ? 2 : 0); break;
     case EK_INTER: n = 2 + (sec >= 3 ? 1 : 0); break;
     case EK_BUG: n = 2 + (int)(rng.f01() * 2); break;
     case EK_SPIDER: n = 2; break;

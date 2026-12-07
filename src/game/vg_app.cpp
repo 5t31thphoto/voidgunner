@@ -1,7 +1,7 @@
 // VoidGunner app shell + renderer.
-// Zero-HUD: apart from the score, everything the player needs is drawn on the ship and in
-// the world — hull damage, shield bubble, overdrive core glow and plume, mounted modules,
-// quest rings, conduits, sirens, tethers.
+// Zero-HUD in flight: apart from the score and the odd toast, everything is drawn on the ship and
+// in the world. The ship escalates past its three hull sprites with procedural wings, outriggers,
+// halo and prismatic trims; space itself deepens the further out from Haven you get.
 #include "vg_app.h"
 #include "sprites_draw.h"
 #include "../engine/plat.h"
@@ -11,7 +11,6 @@
 static const uint16_t C_ICE = 0xF7FF;
 static const uint16_t C_DIM = 0x9535;
 static const uint16_t C_LIME = 0x87E4;
-static const uint16_t C_GREEN = 0x07E0;
 static const uint16_t C_TEAL = 0x0410 | 0x0010;
 static const uint16_t C_CYAN = 0x07FF;
 static const uint16_t C_PLUM = 0xA817;
@@ -19,6 +18,8 @@ static const uint16_t C_RED = 0xF800;
 static const uint16_t C_AMBER = 0xFD20;
 static const uint16_t C_DARK = 0x18C3;
 static const uint16_t C_MAGENTA = 0xF81F;
+static const uint16_t C_GOLD = 0xFEA0;
+static const uint16_t C_GREY = 0x7BEF;
 
 static VgApp *gApp = nullptr;
 
@@ -26,17 +27,19 @@ static VgApp *gApp = nullptr;
 void VgApp::init() {
   gApp = this;
   synth.init(SYNTH_RATE);
-  synth.chipNotes = true;   // jingles + chimes as arcade pulse leads
+  synth.chipNotes = true;
   Settings st;
   if (plat::loadBlob("vg_settings", &st, sizeof(st)) && st.vol <= 10 && st.hap <= 10) settings = st;
   uint32_t h = 0;
   if (plat::loadBlob("vg_hiscore", &h, sizeof(h))) savedHi = h;
+  Profile p;
+  if (plat::loadBlob("vg_profile", &p, sizeof(p)) && p.magic == VG_PROFILE_MAGIC) game.prof = p;
   plat::setVolume((uint8_t)(settings.vol * 25));
   hap.strength = settings.hap / 10.0f;
   synth.master = 0.85f;
   game.init();
   game.hiScore = savedHi;
-  game.runSeed ^= plat::ms() * 2654435761u;   // device: different every boot; host: fixed
+  game.runSeed ^= plat::ms() * 2654435761u;
   game.soundCb = [](uint8_t id, float amp, uint8_t param) { if (gApp) gApp->synth.post(id, amp, param); };
   game.rumbleCb = [](float s) { if (gApp) gApp->hap.impact(s); };
 }
@@ -52,9 +55,7 @@ void VgApp::input(const RawInput &in) {
     gin.touchX = (float)in.t[0].x;
     gin.touchY = (float)in.t[0].y;
   }
-  // a fresh touch on the title / game-over screen counts as a press
-  static bool prevTouch = false;
-  if (gin.hasTouch && !prevTouch && game.scene == VG_OVER) gin.btnBEdge = true;
+  gin.touchEdge = gin.hasTouch && !prevTouch;
   prevTouch = gin.hasTouch;
   prev = in;
   game.input(gin);
@@ -67,75 +68,173 @@ void VgApp::step(float dt) {
     savedHi = game.hiScore;
     plat::saveBlob("vg_hiscore", &savedHi, sizeof(savedHi));
   }
+  // the profile is small; save it a moment after it changes (hangar taps, unlocks, run end)
+  if (game.profileDirty && nowMs - lastSave > 1500) {
+    game.profileDirty = false; lastSave = nowMs;
+    plat::saveBlob("vg_profile", &game.prof, sizeof(game.prof));
+  }
 }
 
 void VgApp::snapshot(GameSnap &s) { game.snapshot(s); }
 
 // ================================================================ renderer
+static uint32_t hash32(uint32_t x) { x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16; return x; }
+static float hashf(uint32_t x) { return (hash32(x) & 0xFFFF) / 65535.f; }
+
 void VgRenderer::begin(const GameSnap &s, float dt) {
   t += (uint32_t)(dt * 1000.f);
+  g_livT = t * 0.001f;
+  if (dt > 0) fps += (1.f / dt - fps) * 0.1f;
   if (s.shake > 0.01f) {
     float m = s.shake * 3.f;
     ox = (int)(sinf(t * 0.091f) * m); oy = (int)(cosf(t * 0.077f) * m);
   } else { ox = oy = 0; }
+  int key = s.scene == VG_PLAY || s.scene == VG_PAUSE || s.scene == VG_OVER ? s.biome * 16 + s.depth : 99;
+  if (key != nebKey) { nebKey = key; buildNebula(s); }
 }
 
 static uint16_t biomeTop(uint8_t b) { return b == BI_PLUM ? pack565(4, 0, 5) : b == BI_HIVE ? pack565(1, 5, 1) : pack565(0, 4, 5); }
 static uint16_t biomeBot(uint8_t b) { return b == BI_PLUM ? pack565(2, 1, 3) : b == BI_HIVE ? pack565(1, 2, 1) : pack565(1, 2, 3); }
 static uint16_t biomeCol(uint8_t b) { return b == BI_PLUM ? C_PLUM : b == BI_HIVE ? C_LIME : C_CYAN; }
 
-void VgRenderer::strip(Surface &sf, const GameSnap &s) {
-  if (s.scene == VG_TITLE) { drawTitle(sf, s); return; }
-  drawPlay(sf, s);
-  if (s.scene == VG_PAUSE) {
-    gfx::dim(sf, 0, sf.y0, SCR_W, sf.h, 140);
-    gfx::text(sf, F_TITLE, 160, 96, "PAUSED", C_ICE, 1);
-    gfx::text(sf, F_SMALL, 160, 128, "B resume", C_DIM, 1);
-  }
-  if (s.scene == VG_OVER) {
-    gfx::dim(sf, 0, sf.y0, SCR_W, sf.h, 150);
-    char buf[72];
-    gfx::text(sf, F_TITLE, 160, 62, "HULL LOST", C_LIME, 1);
-    snprintf(buf, sizeof(buf), "%lu", (unsigned long)s.score);
-    gfx::text(sf, F_UI, 160, 100, buf, C_ICE, 1);
-    snprintf(buf, sizeof(buf), "sectors %u   kills %lu   quests %u/%u", s.stats.sectors, (unsigned long)s.stats.kills,
-             s.stats.questsWon, s.stats.questsWon + s.stats.questsLost);
-    gfx::text(sf, F_SMALL, 160, 128, buf, C_DIM, 1);
-    snprintf(buf, sizeof(buf), "best %lu", (unsigned long)s.hiScore);
-    gfx::text(sf, F_SMALL, 160, 146, buf, C_TEAL, 1);
-    gfx::text(sf, F_SMALL, 160, 176, "tap or button", C_DIM, 1);
-  }
+// a soft colour field: value noise on a coarse lattice, coloured by biome, stronger with depth
+void VgRenderer::buildNebula(const GameSnap &s) {
+  bool title = s.scene != VG_PLAY && s.scene != VG_PAUSE && s.scene != VG_OVER;
+  uint8_t depth = title ? (uint8_t)4 : s.depth, biome = title ? (uint8_t)BI_DRIFT : s.biome;
+  static const float AMP[6] = {0.25f, 0.45f, 0.65f, 0.85f, 1.0f, 1.15f};
+  nebAmp = AMP[depth];
+  float c1[3], c2[3];
+  if (biome == BI_PLUM) { c1[0] = 7; c1[1] = 1; c1[2] = 8; c2[0] = 2; c2[1] = 3; c2[2] = 9; }
+  else if (biome == BI_HIVE) { c1[0] = 2; c1[1] = 9; c1[2] = 3; c2[0] = 1; c2[1] = 6; c2[2] = 6; }
+  else { c1[0] = 0; c1[1] = 7; c1[2] = 9; c2[0] = 3; c2[1] = 3; c2[2] = 10; }
+  uint32_t seed = (uint32_t)(biome * 977 + depth * 131 + 7);
+  for (int y = 0; y < NEB_H; y++)
+    for (int x = 0; x < NEB_W; x++) {
+      // three octaves of hashed lattice noise (wrapping in y so the field scrolls forever)
+      float v = 0, w = 0, a = 1.f;
+      for (int o = 0; o < 3; o++) {
+        int cell = 4 >> o; if (cell < 1) cell = 1;
+        int gx = x / cell, gy = (y % NEB_H) / cell;
+        float fx = (x % cell) / (float)cell, fy = (y % cell) / (float)cell;
+        int gh = (NEB_H + cell - 1) / cell;
+        float h00 = hashf(seed + o * 7919 + gx * 31 + (gy % gh) * 1013), h10 = hashf(seed + o * 7919 + (gx + 1) * 31 + (gy % gh) * 1013);
+        float h01 = hashf(seed + o * 7919 + gx * 31 + ((gy + 1) % gh) * 1013), h11 = hashf(seed + o * 7919 + (gx + 1) * 31 + ((gy + 1) % gh) * 1013);
+        float top = h00 + (h10 - h00) * fx, bot = h01 + (h11 - h01) * fx;
+        v += (top + (bot - top) * fy) * a; w += a; a *= 0.5f;
+      }
+      v /= w;
+      float k = clampf((v - 0.42f) * 2.2f, 0, 1);
+      k = k * k * nebAmp;
+      float mix = hashf(seed + x * 17 + y * 131) * 0.3f + v * 0.7f;
+      for (int c = 0; c < 3; c++) neb[y][x][c] = (int16_t)((c1[c] * (1 - mix) + c2[c] * mix) * k * 4.f);
+    }
 }
 
 void VgRenderer::drawBackdrop(Surface &sf, const GameSnap &s) {
-  // biome tint: the colour of space tells you where the route went (2x2 dithered ramp,
-  // computed per row so strips join seamlessly)
   int r0, g0, b0, r1, g1, b1;
   unpack565(biomeTop(s.biome), r0, g0, b0); unpack565(biomeBot(s.biome), r1, g1, b1);
   static const uint8_t BAY[4] = {0, 2, 3, 1};
+  // nebula scrolls slowly (far away): 16px lattice cells, wrapping
+  int scrollY = (int)(s.scroll.dist * 0.08f) % (NEB_H * 16);
+  bool prism = s.depth >= 5;
+  float hueT = prism ? t * 0.0004f : 0;
+  float pr = 1, pg = 1, pb = 1;
+  if (prism) { pr = 0.8f + 0.4f * sinf(hueT); pg = 0.8f + 0.4f * sinf(hueT + 2.1f); pb = 0.8f + 0.4f * sinf(hueT + 4.2f); }
+  bool storm = s.depth >= 4 && (t % 5200) < 90;   // distant void lightning lights the clouds
+  int boost = storm ? 2 : 1;
   for (int y = sf.y0; y < sf.y0 + sf.h; y++) {
     float k = y / 239.f;
     int fr = (int)((r0 + (r1 - r0) * k) * 4), fg = (int)((g0 + (g1 - g0) * k) * 4), fb = (int)((b0 + (b1 - b0) * k) * 4);
+    // vertical lerp of the nebula lattice for this row
+    int wy = (y - scrollY + NEB_H * 16 * 8) % (NEB_H * 16);
+    int gy = wy >> 4, gy2 = (gy + 1) % NEB_H, fy = wy & 15;
+    int rowc[NEB_W][3];
+    for (int x = 0; x < NEB_W; x++)
+      for (int c = 0; c < 3; c++) rowc[x][c] = (neb[gy][x][c] * (16 - fy) + neb[gy2][x][c] * fy) * boost;
+    if (prism) for (int x = 0; x < NEB_W; x++) { rowc[x][0] = (int)(rowc[x][0] * pr); rowc[x][1] = (int)(rowc[x][1] * pg); rowc[x][2] = (int)(rowc[x][2] * pb); }
     uint16_t *row = sf.px + (y - sf.y0) * SCR_W;
-    for (int x = 0; x < SCR_W; x++) {
-      int th = BAY[(x & 1) | ((y & 1) << 1)];
-      row[x] = pack565((fr + th) >> 2, (fg + th) >> 2, (fb + th) >> 2);
+    for (int cx = 0; cx < 20; cx++) {
+      // horizontal lerp across the 16px cell (values are x16)
+      int ar = rowc[cx][0], ag = rowc[cx][1], ab = rowc[cx][2];
+      int dr = rowc[cx + 1][0] - ar, dg = rowc[cx + 1][1] - ag, db = rowc[cx + 1][2] - ab;
+      for (int i = 0; i < 16; i++) {
+        int x = cx * 16 + i;
+        int th = BAY[(x & 1) | ((y & 1) << 1)];
+        int nr = (ar + dr * i / 16) >> 4, ng = (ag + dg * i / 16) >> 4, nb = (ab + db * i / 16) >> 4;
+        int R = (fr + nr + th) >> 2, G = (fg + ng * 2 + th) >> 2, B = (fb + nb + th) >> 2;
+        row[x] = pack565(R > 31 ? 31 : R, G > 63 ? 63 : G, B > 31 ? 31 : B);
+      }
     }
   }
   if (s.bombFlash > 0) gfx::fillA(sf, 0, sf.y0, SCR_W, sf.h, 0xFFFF, (int)(s.bombFlash * 110));
 }
 
+// depth layers: planets (depth 3+), aurora ribbons (4+), void motes (5+)
+void VgRenderer::drawDeepSpace(Surface &sf, const GameSnap &s) {
+  if (s.depth >= 2) {
+    // one slow planet per sector, drifting down far behind everything
+    uint32_t h = hash32(s.sector * 2654435761u + s.biome);
+    float rad = 26.f + (h & 31);
+    float px = 30.f + ((h >> 8) % 260);
+    float py = -rad + fmodf(s.scroll.dist * 0.03f + ((h >> 16) % 120), 240.f + rad * 2);
+    if (py + rad >= sf.y0 && py - rad < sf.y0 + sf.h) {
+      uint16_t base = s.biome == BI_PLUM ? pack565(10, 6, 14) : s.biome == BI_HIVE ? pack565(6, 20, 8) : pack565(4, 14, 18);
+      int ya = (int)fmaxf(py - rad, (float)sf.y0), yb = (int)fminf(py + rad, (float)(sf.y0 + sf.h - 1));
+      for (int y = ya; y <= yb; y++) {
+        float dy = y - py, half = sqrtf(fmaxf(0.f, rad * rad - dy * dy));
+        int xa = (int)fmaxf(0.f, px - half), xb = (int)fminf(319.f, px + half);
+        uint16_t *row = sf.px + (y - sf.y0) * SCR_W;
+        for (int x = xa; x <= xb; x++) {
+          float dx = x - px;
+          float lit = clampf(0.35f - (dx + dy) / (rad * 2.2f), 0.f, 1.f);   // lit from the upper left
+          int a = (int)(60 + 140 * lit);
+          row[x] = blend565(row[x], base, a);
+        }
+      }
+      if (h & 1) {   // ringed
+        for (int i = 0; i < 90; i++) {
+          float a = i * 0.0698f;
+          float rx = px + cosf(a) * rad * 1.7f, ry = py + sinf(a) * rad * 0.35f;
+          if (sinf(a) < 0 && (rx - px) * (rx - px) + (ry - py) * (ry - py) < rad * rad) continue;
+          plot(sf, (int)rx, (int)ry, C_DIM, 120);
+        }
+      }
+    }
+  }
+  if (s.depth >= 3) {   // aurora ribbons
+    uint16_t c = s.biome == BI_PLUM ? pack565(12, 10, 20) : pack565(4, 40, 18);
+    for (int band = 0; band < 2; band++) {
+      float base = 60.f + band * 90.f + sinf(t * 0.0003f + band) * 20.f;
+      if (base + 30 < sf.y0 || base - 30 > sf.y0 + sf.h) continue;
+      for (int x = 0; x < SCR_W; x += 2) {
+        float y = base + sinf(x * 0.025f + t * 0.0012f + band * 2.f) * 14.f;
+        for (int k = 0; k < 8; k++) plot(sf, x, (int)y + k, c, 40 - k * 4);
+      }
+    }
+  }
+  if (s.depth >= 4) {   // void motes drifting up
+    for (int i = 0; i < 28; i++) {
+      uint32_t h = hash32(i * 977u + 13);
+      float x = (h % 320), spd = 8.f + (h >> 20) % 20;
+      float y = 250.f - fmodf(t * 0.001f * spd + (h >> 9) % 250, 260.f);
+      plot(sf, (int)x, (int)y, (i & 1) ? C_GOLD : C_CYAN, 110 + (int)(60 * sinf(t * 0.004f + i)));
+    }
+  }
+}
+
 void VgRenderer::drawStars(Surface &sf, const GameSnap &s) {
   float sp = s.scene == VG_PLAY ? s.scroll.speed : 40.f;
   uint16_t tint = biomeCol(s.biome);
+  bool twinkle = s.depth >= 2;
   for (int i = 0; i < VG_MAX_STARS; i++) {
     const Star &st = s.stars[i];
     int x = (int)st.x + ox, y = (int)st.y + oy;
     float len = st.z * sp * 0.035f;
     int br = 6 + (int)(st.z * 24);
+    if (twinkle && (i % 3) == 0) br = (int)(br * (0.6f + 0.4f * sinf(t * 0.006f + i * 1.7f)));
     uint16_t c = pack565(br / 2 + 2, br + 4, br);
+    if (s.depth >= 3 && (i % 7) == 0) c = (i & 8) ? C_GOLD : tint;
     if (len > 2.5f) {
-      // warp streaks
       line(sf, (float)x, (float)y - len, (float)x, (float)y, (i % 5 == 0) ? tint : c, 200);
     } else {
       if (y < sf.y0 - 1 || y > sf.y0 + sf.h) continue;
@@ -143,6 +242,24 @@ void VgRenderer::drawStars(Surface &sf, const GameSnap &s) {
       if (st.z > 0.8f) plot(sf, x + 1, y, c, 160);
     }
   }
+}
+
+// every run launches out of Haven's bay; the dock falls away as the scroll picks up
+void VgRenderer::drawHaven(Surface &sf, const GameSnap &s) {
+  if (s.sector != 0 || s.scroll.dist > 320) return;
+  float dy = 150.f + s.scroll.dist * 0.9f + oy;
+  if (dy - 60 > sf.y0 + sf.h) return;
+  gfx::fillA(sf, 40, (int)dy + 34, 240, 10, pack565(4, 10, 6), 220);
+  gfx::fillA(sf, 40, (int)dy + 44, 240, 40, pack565(2, 5, 4), 230);
+  for (int x = 48; x < 276; x += 12) {
+    bool on = ((t / 120) + x / 12) % 6 == 0;
+    plot(sf, x, (int)dy + 36, on ? C_LIME : C_TEAL, 255);
+    plot(sf, x + 1, (int)dy + 36, on ? C_LIME : C_TEAL, 160);
+  }
+  blitSpriteEx(sf, SPR_GATE_L, 92 + ox, dy, 256, 0, 0, 0, 2);
+  blitSpriteEx(sf, SPR_GATE_R, 228 + ox, dy, 256, 0, 0, 0, 2);
+  line(sf, 104 + ox, dy - 24, 216 + ox, dy - 24, C_LIME, 120, 3, (int)(t / 40));
+  if (dy + 52 >= sf.y0 && dy + 40 < sf.y0 + sf.h) gfx::text(sf, F_SMALL, 160, (int)dy + 52, "HAVEN STATION", C_TEAL, 1, 200);
 }
 
 // ---------------------------------------------------------------- set-pieces
@@ -314,102 +431,350 @@ void VgRenderer::drawQuest(Surface &sf, const GameSnap &s) {
   }
 }
 
-// ---------------------------------------------------------------- enemies & bosses
+
+// ---------------------------------------------------------------- enemies (elites wear their affixes)
 void VgRenderer::drawEnemies(Surface &sf, const GameSnap &s) {
-  // world objects first (they are "below" the ships)
   for (int pass = 0; pass < 2; pass++)
     for (int i = 0; i < s.nEnemy; i++) {
       const Enemy &e = s.enemies[i];
-      if ((pass == 0) != e.world) continue;
-      if (i == s.bossIdx) continue;
+      if ((pass == 0) != e.world || i == s.bossIdx) continue;
+      float x = e.x + ox, y = e.y + oy;
       int fl = e.flash > 0.5f ? 200 : 0;
-      if (e.kind == EK_BOUNTY) fl = fl ? fl : 70;   // bounty hunters wear plum
-      blitSprite(sf, e.spr, e.x + ox, e.y + oy, 256, fl, e.kind == EK_BOUNTY && e.flash <= 0.5f ? C_PLUM : 0xFFFF);
-      if (e.kind == EK_MINE && e.phase == 1 && (t / 70) % 2) gfx::glow(sf, e.x + ox, e.y + oy, 12, 12, 0.8f, 0.1f, 0.6f);
+      uint16_t tint = 0xFFFF;
+      if (e.kind == EK_BOUNTY && !fl) { fl = 70; tint = C_PLUM; }
+      if (e.elite) {
+        float p = 0.5f + 0.5f * sinf(t * 0.01f + i);
+        gfx::glow(sf, x, y, e.r + 6, e.r + 6, 0.45f * p, 0.0f, 0.35f * p);
+        if (e.elite & EL_HASTE) blitSprite(sf, e.spr, x - e.vx * 0.06f, y - e.vy * 0.06f, 80, 200, C_MAGENTA);
+      }
+      blitSprite(sf, e.spr, x, y, 256, fl, tint);
+      if (e.courier) { gfx::glow(sf, x, y + 10, 8, 10, 0.9f, 0.8f, 0.1f); }
+      if (e.elite & EL_SHIELD && e.shield > 0) progressRing(sf, x, y, e.r + 4, 6, e.shield / (float)e.shieldMax, C_MAGENTA, C_PLUM);
+      if (e.elite & EL_ARMOR) { ringLine(sf, x, y, e.r + 2, C_GREY, 200); ringLine(sf, x, y, e.r + 3, C_GREY, 120); }
+      if (e.elite & EL_SPLIT)
+        for (int k = 0; k < 2; k++) { float a = t * 0.006f + k * 3.14f; plot(sf, (int)(x + cosf(a) * (e.r + 3)), (int)(y + sinf(a) * (e.r + 3)), C_MAGENTA); }
+      if (e.kind == EK_MINE && e.phase == 1 && (t / 70) % 2) gfx::glow(sf, x, y, 12, 12, 0.8f, 0.1f, 0.6f);
     }
+}
+
+// bosses escalate every time they come round: aura, spikes, shield ring, satellites, enrage
+void VgRenderer::drawBoss(Surface &sf, const GameSnap &s) {
   if (s.bossIdx < 0) return;
   const Enemy &b = s.enemies[s.bossIdx];
   float bx = b.x + ox, by = b.y + oy;
   float pct = b.hp / (float)b.maxHp;
-  blitSprite(sf, b.spr, bx, by, 256, b.flash > 0.5f ? 90 : 0);
+  int gen = s.bossGen;
+  float pulse = 0.6f + 0.4f * sinf(t * 0.004f);
+  if (gen >= 2) gfx::glow(sf, bx, by, 46 + gen * 5, 40 + gen * 4, (0.12f + gen * 0.04f) * pulse, 0.0f, (0.09f + gen * 0.03f) * pulse);
+  if (gen >= 3) {   // rotating crown of spikes
+    float a0 = t * 0.0007f;
+    for (int k = 0; k < 16; k++) {
+      float a = a0 + k * 0.3927f;
+      line(sf, bx + cosf(a) * 60, by + sinf(a) * 50, bx + cosf(a) * (68 + (k & 1) * 6), by + sinf(a) * (56 + (k & 1) * 5), C_MAGENTA, 120);
+    }
+  }
+  int fl = b.flash > 0.5f ? 90 : 0;
+  uint16_t tint = 0xFFFF;
+  if (s.bossEnraged) { fl = 60 + (int)(60 * sinf(t * 0.02f)); tint = C_MAGENTA; }
+  blitSprite(sf, b.spr, bx, by, 256, fl, tint);
+  // shield ring: three plates with gaps (shots only get through the gaps)
+  if (s.bossRing >= 0) {
+    for (int seg = 0; seg < 3; seg++) {
+      float a0 = s.bossRing + seg * 2.0944f + 0.6f;
+      for (int i = 0; i <= 26; i++) {
+        float a = a0 + i * (2.0944f - 0.6f) / 26.f;
+        float rx = bx + cosf(a) * 54, ry = by + sinf(a) * 54 * 0.8f;
+        plot(sf, (int)rx, (int)ry, C_MAGENTA, 220);
+        plot(sf, (int)(bx + cosf(a) * 56), (int)(by + sinf(a) * 56 * 0.8f), C_PLUM, 200);
+      }
+    }
+  }
   for (int k = 0; k < s.nParts; k++) {
     const BossPart &p = s.parts[k];
     float px = bx + p.ox, py = by + p.oy;
+    if (p.orbiter) {
+      if (p.alive) {
+        gfx::glow(sf, px, py, 9, 9, 0.5f, 0.0f, 0.4f);
+        blitSprite(sf, SPR_TURRET_B, px, py, 256, p.flash > 0.4f ? 200 : 0);
+      }
+      continue;
+    }
     if (!p.alive) {
-      // torn-off clamp: scorched socket
       gfx::circle(sf, px, py, p.r, C_DARK, 220);
       gfx::glow(sf, px, py, p.r, p.r, 0.5f, 0.15f, 0.0f);
     } else if (p.flash > 0.4f) {
       gfx::circle(sf, px, py, p.r * 0.8f, 0xFFFF, 120);
-    } else if (p.hp < p.maxHp / 3 || (p.maxHp < 0 && p.hp < -p.maxHp / 3)) {
-      if ((t / 120) % 2) gfx::glow(sf, px, py, p.r, p.r, 0.6f, 0.2f, 0.0f);
+    } else if (p.hp < p.maxHp / 3 && (t / 120) % 2) {
+      gfx::glow(sf, px, py, p.r, p.r, 0.6f, 0.2f, 0.0f);
+    }
+  }
+  // enraged: lightning jumps between the surviving parts
+  if (s.bossEnraged && (t / 60) % 3 == 0) {
+    int last = -1;
+    for (int k = 0; k < s.nParts; k++) {
+      if (!s.parts[k].alive) continue;
+      if (last >= 0) lightning(sf, bx + s.parts[last].ox, by + s.parts[last].oy, bx + s.parts[k].ox, by + s.parts[k].oy, C_MAGENTA, 200, t + k * 77);
+      last = k;
     }
   }
   float cy = (b.kind == EK_BOSS1) ? by + 3 : by - 22;
-  if (!s.bossCoreOpen) {
-    blitSprite(sf, SPR_SHIELD_BUB, bx, cy, 120);   // core still clamped behind a hex shield
-  } else {
+  if (!s.bossCoreOpen) blitSprite(sf, SPR_SHIELD_BUB, bx, cy, 120, 160, C_MAGENTA);
+  else {
     float k = 0.4f + (1.f - pct) * 0.6f;
-    float pulse = 0.6f + 0.4f * sinf(t * (0.006f + (1.f - pct) * 0.02f));
-    if (b.flash > 0.3f) pulse = 1.f;
-    gfx::glow(sf, bx, cy, 18, 18, 0.85f * k * pulse, 0.05f, 0.65f * k * pulse);   // hostile core: magenta
+    float pu = 0.6f + 0.4f * sinf(t * (0.006f + (1.f - pct) * 0.02f));
+    if (b.flash > 0.3f) pu = 1.f;
+    gfx::glow(sf, bx, cy, 18, 18, 0.85f * k * pu, 0.05f, 0.65f * k * pu);
   }
 }
 
-// ---------------------------------------------------------------- the player ship as its own HUD
-void VgRenderer::drawShip(Surface &sf, const GameSnap &s) {
-  const Ship &sh = s.ship;
-  if (!sh.alive) return;
-  float x = sh.x + ox, y = sh.y + oy;
+// ---------------------------------------------------------------- pickups: lime halo = grab it
+static void moduleBadge(Surface &sf, int mod, float x, float y, int scale, uint16_t col) {
+  // procedural cards for the four newer modules: a hex frame + glyph
+  float r = 7.f * scale;
+  for (int k = 0; k < 6; k++) {
+    float a0 = k * 1.0472f + 0.5236f, a1 = a0 + 1.0472f;
+    line(sf, x + cosf(a0) * r, y + sinf(a0) * r, x + cosf(a1) * r, y + sinf(a1) * r, col, 255, 0, 0, scale);
+  }
+  gfx::circle(sf, x, y, r - 1.5f * scale, C_DARK, 200);
+  float g = 3.5f * scale;
+  switch (mod) {
+    case MOD_ARC:
+      line(sf, x - g, y - g, x + 1, y - 1, C_CYAN); line(sf, x + 1, y - 1, x - 1, y + 1, C_CYAN); line(sf, x - 1, y + 1, x + g, y + g, C_CYAN);
+      break;
+    case MOD_ORBIT:
+      ringLine(sf, x, y, g, col); plot(sf, (int)(x + g), (int)y, 0xFFFF); plot(sf, (int)(x - g), (int)y, 0xFFFF);
+      break;
+    case MOD_NOVA:
+      for (int k = 0; k < 8; k++) { float a = k * 0.785f; line(sf, x + cosf(a) * 1.5f, y + sinf(a) * 1.5f, x + cosf(a) * g, y + sinf(a) * g, C_GOLD); }
+      break;
+    case MOD_BEAM:
+      line(sf, x, y - g, x, y + g, 0xFFFF, 255, 0, 0, 2); line(sf, x - 2, y + g, x + 2, y + g, C_CYAN);
+      break;
+  }
+}
+
+void VgRenderer::drawPickups(Surface &sf, const GameSnap &s) {
+  for (int i = 0; i < s.nPickup; i++) {
+    const Pickup &p = s.pickups[i];
+    float x = p.x + ox, y = p.y + oy + sinf(p.bob) * 1.5f;
+    int spr = SPR_PK_CREDIT;
+    bool badge = false;
+    switch (p.kind) {
+      case PU_MODULE: {
+        static const int K[MOD_COUNT] = {SPR_PK_PULSE, SPR_PK_PULSE, SPR_PK_RAIL, SPR_PK_SCATTER, SPR_PK_HUNTER, SPR_PK_AEGIS, SPR_PK_TRACTOR,
+                                         -1, -1, -1, -1};
+        spr = K[p.mod]; badge = spr < 0;
+        if (p.tier >= 2) gfx::glow(sf, x, y, 12, 10, 0.2f, 0.6f, 0.3f);
+        break;
+      }
+      case PU_XP: spr = p.tier == 0 ? SPR_PK_XP_S : (p.tier == 1 ? SPR_PK_XP_M : SPR_PK_XP_L); break;
+      case PU_REPAIR: spr = SPR_PK_REPAIR; break;
+      case PU_BOMB: spr = SPR_PK_BOMB; break;
+      case PU_CREDIT: spr = SPR_PK_CREDIT; break;
+      case PU_SCRAP: spr = (i % 3 == 0) ? SPR_SCRAP_0 : (i % 3 == 1 ? SPR_SCRAP_1 : SPR_SCRAP_2); break;
+      case PU_PILOT: spr = SPR_DRONE_SALV; break;
+      case PU_DATA: spr = SPR_PK_DATA; gfx::glow(sf, x, y, 10, 10, 0.1f, 0.5f, 0.6f); break;
+    }
+    int a = (p.cooldown > 0 || (p.life < 2.5f && (t / 90) % 2)) ? 130 : 256;
+    float pulse = 0.5f + 0.5f * sinf(t * 0.008f + i);
+    float hr = 9.f + pulse * 1.5f;
+    if (!badge) { const SpriteRec &rr = SPRITES[spr]; hr = (rr.w > rr.h ? rr.w : rr.h) * 0.5f + 2.5f + pulse * 1.5f; }
+    ringLine(sf, x, y, hr, C_LIME, (int)(70 + 90 * pulse));
+    if (badge) moduleBadge(sf, p.mod, x, y, 1, C_LIME);
+    else blitSprite(sf, spr, x, y, a);
+    if (p.kind == PU_PILOT && (t / 250) % 2) plot(sf, (int)x, (int)y - 7, C_LIME);
+  }
+}
+
+// ---------------------------------------------------------------- the ship: escalating spectacle
+static void hardpointGlyph(Surface &sf, int mod, float x, float y, int a, int lv, uint32_t t, int scale) {
+  static const int MSPR[MOD_COUNT] = {-1, SPR_HP_PULSE, SPR_HP_RAIL, SPR_HP_SCATTER, SPR_HP_HUNTER, SPR_HP_AEGIS, SPR_HP_TRACTOR, -1, -1, -1, -1};
+  uint16_t acc = liveryAccent565(lv);
+  if (MSPR[mod] >= 0) { blitSpriteEx(sf, MSPR[mod], x, y, a, 0, 0, lv, scale); return; }
+  float s = (float)scale;
+  switch (mod) {
+    case MOD_ARC:
+      ringLine(sf, x, y - 2 * s, 2 * s, C_CYAN, a); ringLine(sf, x, y + 1 * s, 2 * s, C_CYAN, a);
+      if ((t / 60) % 2) plot(sf, (int)(x + ((t / 60) % 3) - 1), (int)(y - 4 * s), 0xFFFF);
+      break;
+    case MOD_ORBIT: {
+      float an = t * 0.012f;
+      line(sf, x - cosf(an) * 3 * s, y - sinf(an) * 3 * s, x + cosf(an) * 3 * s, y + sinf(an) * 3 * s, acc, a);
+      line(sf, x + sinf(an) * 3 * s, y - cosf(an) * 3 * s, x - sinf(an) * 3 * s, y + cosf(an) * 3 * s, acc, a);
+      break;
+    }
+    case MOD_NOVA: gfx::glow(sf, x, y, 4 * s, 4 * s, 0.7f, 0.6f, 0.2f); plot(sf, (int)x, (int)y, 0xFFFF); break;
+    case MOD_BEAM: gfx::circle(sf, x, y, 2.2f * s, 0xFFFF, a); gfx::glow(sf, x, y - 2 * s, 3 * s, 5 * s, 0.2f, 0.6f, 0.7f); break;
+  }
+}
+
+void VgRenderer::drawShipAt(Surface &sf, const Ship &sh, float x, float y, int lv, int alpha, bool showcase) {
+  float ar, ag, ab; liveryAccent(lv, ar, ag, ab);
+  uint16_t acc = rgbf(ar, ag, ab);
+  float pulse = 0.6f + 0.4f * sinf(t * 0.006f);
+  int vt = sh.vtier;
+  // --- behind the hull: halo, wing energy, outrigger pylons
+  if (vt >= 3) {   // HALO
+    float r = 26.f, a0 = t * 0.0015f;
+    for (int i = 0; i < 48; i++) {
+      if ((i / 3) % 2) continue;
+      float a = a0 + i * 0.1309f;
+      plot(sf, (int)(x + cosf(a) * r), (int)(y + 2 + sinf(a) * r * 0.85f), acc, 150);
+    }
+    gfx::glow(sf, x, y, 24, 22, ar * 0.12f, ag * 0.12f, ab * 0.12f);
+  }
+  if (vt >= 5) {   // VOID ASCENDANT: afterimage of the hull
+    int idx = (sh.trailHead - 8 + VG_TRAIL) % VG_TRAIL;
+    blitSpriteEx(sf, SPR_SHIP_S3, sh.trailX[idx] + ox + (x - sh.x - ox), sh.trailY[idx] + oy + (y - sh.y - oy), 70, 180, acc, lv, 1);
+  }
+  for (int sd = -1; sd <= 1; sd += 2) {
+    if (vt >= 1) {   // ENERGY WINGS: swept light-wings off the hull
+      float span = vt >= 4 ? 44.f : (vt >= 2 ? 38.f : 33.f);
+      float rx = x + sd * 11, ry = y - 1;
+      float tx = x + sd * span, ty = y + 9;
+      float bx2 = x + sd * 14, by2 = y + 11;
+      int a = (int)(150 + 90 * pulse);
+      uint16_t wc = acc;
+      if (vt >= 5) wc = hsv565(fmodf(t * 0.12f + sd * 60, 360.f), 0.6f, 1.f);
+      line(sf, rx, ry, tx, ty, wc, a, 0, 0, 2);
+      line(sf, tx, ty, bx2, by2, wc, a * 2 / 3);
+      line(sf, rx, ry + 3, x + sd * (span - 6), ty + 1, wc, a / 2);
+      gfx::glow(sf, tx, ty, 5, 4, ar * 0.6f * pulse, ag * 0.6f * pulse, ab * 0.6f * pulse);
+      if (vt >= 4) {   // SERAPH: a second, gold-white pinion and wingtip sparkles
+        line(sf, rx, ry - 3, x + sd * (span + 8), y - 4, C_GOLD, a);
+        line(sf, x + sd * (span + 8), y - 4, x + sd * (span - 2), y + 4, C_GOLD, a / 2);
+        if ((t / 80 + (sd > 0)) % 3 == 0) plot(sf, (int)(x + sd * (span + 8)), (int)(y - 5), 0xFFFF);
+      }
+    }
+    // pylons out to the extra hardpoints
+    if (sh.sockets > 4 || vt >= 2) {
+      line(sf, x + sd * 9, y + 5, x + sd * 25, y + 7, C_GREY, 220, 0, 0, 2);
+      gfx::circle(sf, x + sd * 25, y + 7, 3, pack565(6, 20, 14));
+    }
+    if (sh.sockets > 6) line(sf, x + sd * 25, y + 7, x + sd * 33, y - 3, C_GREY, 200, 0, 0, 2);
+  }
+  // --- thrusters (scale with the overdrive meter; outriggers get their own)
   static const int8_t ENG[3][3][2] = {{{0, 13}, {0, 13}, {0, 13}}, {{-4, 14}, {4, 14}, {4, 14}}, {{-5, 18}, {0, 19}, {5, 18}}};
   int nEng = sh.stage + 1;
-  // thruster plume grows with the overdrive meter; full = flickering long burn
-  bool od = sh.odActive > 0;
-  float meter = sh.overdrive;
-  int pl = od ? SPR_PLUME_L : (meter > 0.35f ? SPR_PLUME_S : -1);
+  bool od = sh.odActive > 0 || showcase;
+  float meter = showcase ? 1.f : sh.overdrive;
+  int pl = od ? SPR_PLUME_L : (meter > 0.35f || vt >= 2 ? SPR_PLUME_S : -1);
   if (pl >= 0) {
     for (int k = 0; k < nEng; k++) {
       float jitter = ((t / 50 + k) % 3) * 1.f;
-      int a = od ? 230 : (int)(90 + 140 * meter);
-      blitSprite(sf, pl, x + ENG[sh.stage][k][0], y + ENG[sh.stage][k][1] + 7 + jitter, a);
+      blitSpriteEx(sf, pl, x + ENG[sh.stage][k][0], y + ENG[sh.stage][k][1] + 7 + jitter, od ? 230 : (int)(110 + 130 * meter), 0, 0, lv, 1);
     }
+    if (sh.sockets > 4 || vt >= 2)
+      for (int sd = -1; sd <= 1; sd += 2) blitSpriteEx(sf, SPR_PLUME_S, x + sd * 25, y + 16 + ((t / 60) % 2), 200, 0, 0, lv, 1);
   }
-  int alpha = 256;
-  if (sh.invuln > 0 && ((int)(sh.invuln * 14) & 1)) alpha = 110;
-  float hp = sh.hull / sh.hullMax;
+  // shield bubble sits behind the hull (faint), so the ship stays the star of the show
+  if (sh.shieldMax > 0 && sh.shield >= 1.f) {
+    int a = (int)(35 + 60 * sh.shield / sh.shieldMax);
+    if (sh.shield < sh.shieldMax && (t / 200) % 3 == 0) a -= 20;
+    blitSpriteEx(sf, SPR_SHIELD_BUB, x, y, a, 0, 0, lv, 1);
+  }
+  // --- the hull
   int fl = 0; uint16_t tint = 0xFFFF;
+  float hp = sh.hull / (sh.hullMax > 0 ? sh.hullMax : 1);
   if (sh.hitFlash > 0) { fl = (int)(sh.hitFlash * 200); tint = C_RED; }
-  else if (hp < 0.3f && (t / 160) % 2) { fl = 70; tint = C_RED; }   // critical hull flicker
+  else if (!showcase && hp < 0.3f && (t / 160) % 2) { fl = 70; tint = C_RED; }
+  if (sh.levelFlash > 0) { fl = (int)(sh.levelFlash * 200); tint = C_GOLD; }
   if (sh.evolveFlash > 0) { fl = (int)(sh.evolveFlash * 220); tint = C_LIME; }
   int hullSpr = sh.stage >= 2 ? SPR_SHIP_S3 : (sh.stage == 1 ? SPR_SHIP_S2 : SPR_SHIP_S1);
-  blitSprite(sf, hullSpr, x, y, alpha, fl, tint);
-
-  // mounted modules: their glow says the tier
+  blitSpriteEx(sf, hullSpr, x, y, alpha, fl, tint, lv, 1);
+  // --- mounted modules (glow = level)
   static const int8_t P[3][4][2] = {{{-9, 4}, {9, 4}, {0, -11}, {0, 8}}, {{-13, 3}, {13, 3}, {0, -13}, {0, 9}}, {{-16, 1}, {16, 1}, {0, -16}, {0, 11}}};
-  static const int MSPR[MOD_COUNT] = {-1, SPR_HP_PULSE, SPR_HP_RAIL, SPR_HP_SCATTER, SPR_HP_HUNTER, SPR_HP_AEGIS, SPR_HP_TRACTOR};
-  int nSlots = 2 + sh.stage;
-  for (int i = 0; i < nSlots; i++) {
+  static const int8_t O[4][2] = {{-25, 7}, {25, 7}, {-33, -3}, {33, -3}};
+  for (int i = 0; i < sh.sockets; i++) {
     const Hardpoint &h = sh.hp[i];
     if (h.mod == MOD_NONE) continue;
-    float mx = x + P[sh.stage][i][0], my = y + P[sh.stage][i][1];
-    if (h.tier >= 2) gfx::glow(sf, mx, my, 4.f + h.tier * 2, 5.f + h.tier * 2, 0.05f * h.tier, 0.25f * h.tier, 0.12f * h.tier);
-    blitSprite(sf, MSPR[h.mod], mx, my, alpha, h.flash > 0 ? (int)(h.flash * 230) : 0);
+    float mx = x + (i < 4 ? P[sh.stage][i][0] : O[i - 4][0]), my = y + (i < 4 ? P[sh.stage][i][1] : O[i - 4][1]);
+    if (h.level >= 4) {
+      float g = 0.05f * (h.level / 2) + 0.06f * h.stars;
+      gfx::glow(sf, mx, my, 4.f + h.level * 0.6f, 5.f + h.level * 0.6f, ar * g, ag * g * 1.6f, ab * g);
+    }
+    if (h.stars) { float a = t * 0.004f; plot(sf, (int)(mx + cosf(a) * 6), (int)(my + sinf(a) * 6), C_GOLD); }
+    hardpointGlyph(sf, h.mod, mx, my, alpha, lv, t, 1);
+    if (h.flash > 0) gfx::glow(sf, mx, my, 6, 6, h.flash, h.flash, h.flash * 0.6f);
   }
-  // overdrive core: glows with the meter, pulses white when ready, blazes when lit
+  // --- core: overdrive meter; VOID tier makes it a star
   float cx = x, cy = y + (sh.stage == 2 ? 2 : 1);
+  if (vt >= 5) blitSprite(sf, SPR_FLASH_C, cx, cy, (int)(120 + 80 * pulse));
   if (od) gfx::glow(sf, cx, cy, 11, 11, 0.7f, 0.9f, 0.7f);
   else if (meter >= 1.f) { float p = 0.5f + 0.5f * sinf(t * 0.015f); gfx::glow(sf, cx, cy, 9, 9, 0.5f * p, 0.8f * p, 0.6f * p); }
-  else if (meter > 0.05f) gfx::glow(sf, cx, cy, 4 + meter * 5, 4 + meter * 5, 0.0f, 0.6f * meter, 0.25f * meter);
-  // bomb rack: lime lights on the belly
+  else if (meter > 0.05f) gfx::glow(sf, cx, cy, 4 + meter * 5, 4 + meter * 5, ar * 0.5f * meter, ag * 0.6f * meter, ab * 0.4f * meter);
   for (int b = 0; b < sh.bombs; b++) {
     float bx = cx + (b - (sh.bombs - 1) * 0.5f) * 4.f, by = cy + 6;
     plot(sf, (int)bx, (int)by, C_LIME); plot(sf, (int)bx + 1, (int)by, C_LIME, 150);
   }
-  // hex shield bubble: opacity = charge
-  if (sh.shieldMax > 0 && sh.shield >= 1.f) {
-    int a = (int)(50 + 130 * sh.shield / sh.shieldMax);
-    if (sh.shield < sh.shieldMax && (t / 200) % 3 == 0) a -= 30;
-    blitSprite(sf, SPR_SHIELD_BUB, x, y, a);
+}
+
+void VgRenderer::drawShip(Surface &sf, const GameSnap &s) {
+  const Ship &sh = s.ship;
+  if (!sh.alive) return;
+  int alpha = (sh.invuln > 0 && ((int)(sh.invuln * 14) & 1)) ? 110 : 256;
+  drawShipAt(sf, sh, sh.x + ox, sh.y + oy, s.prof.livery, alpha, false);
+}
+
+// option drones + wingmen
+void VgRenderer::drawSquadron(Surface &sf, const GameSnap &s) {
+  int lv = s.prof.livery;
+  float ar, ag, ab; liveryAccent(lv, ar, ag, ab);
+  for (int k = 0; k < VG_MAX_ALLY; k++) {
+    const Ally &a = s.allies[k];
+    if (!a.alive) continue;
+    float x = a.x + ox, y = a.y + oy;
+    if (a.kind == AK_WINGMAN) {
+      blitSpriteEx(sf, SPR_PLUME_S, x, y + 11 + ((t / 70 + k) % 2), 180, 0, 0, lv, 1);
+      blitSpriteEx(sf, SPR_ESCORT_A, x, y, 256, 0, 0, lv, 1);
+    } else blitSprite(sf, SPR_ESCORT_A, x, y);
+  }
+  if (!s.ship.alive) return;
+  float px = s.ship.x + ox, py = s.ship.y + oy;
+  for (int k = 0; k < s.ship.options; k++) {
+    float x = s.optX[k] + ox, y = s.optY[k] + oy;
+    line(sf, px, py + 4, x, y, liveryAccent565(lv), 50, 2, (int)(t / 50));
+    gfx::glow(sf, x, y, 8, 8, ar * 0.55f, ag * 0.55f, ab * 0.55f);
+    blitSpriteEx(sf, SPR_HP_AEGIS, x, y, 256, 0, 0, lv, 1);
+    float a = t * 0.01f + k;
+    plot(sf, (int)(x + cosf(a) * 6), (int)(y + sinf(a) * 6), 0xFFFF);
+    px = x; py = y;
+  }
+}
+
+// beams, orbit blades
+void VgRenderer::drawWeapons(Surface &sf, const GameSnap &s) {
+  int lv = s.prof.livery;
+  float ar, ag, ab; liveryAccent(lv, ar, ag, ab);
+  for (int i = 0; i < VG_MAX_BEAM; i++) {
+    const Beam &b = s.beams[i];
+    if (b.life <= 0) continue;
+    float k = b.life / 0.1f;
+    int w = (int)b.w;
+    for (int o = -w; o <= w; o++) {
+      int a = (int)((o == 0 ? 255 : 200 - abs(o) * (160 / (w + 1))) * k);
+      uint16_t c = abs(o) <= w / 3 ? 0xFFFF : (abs(o) < w ? C_CYAN : liveryAccent565(lv));
+      line(sf, b.x0 + o + ox, b.y0 + oy, b.x1 + o + ox, b.y1 + oy, c, a);
+    }
+    gfx::glow(sf, b.x1 + ox, b.y1 + oy, 6 + w, 6 + w, 0.4f * k, 0.8f * k, 0.9f * k);
+  }
+  // orbit blades (same maths as the sim)
+  uint8_t L = 0;
+  for (int i = 0; i < s.ship.sockets; i++) if (s.ship.hp[i].mod == MOD_ORBIT && s.ship.hp[i].level > L) L = s.ship.hp[i].level;
+  if (L && s.ship.alive) {
+    int n = 1 + L / 3; if (n > 4) n = 4;
+    int rings = L >= 5 ? 2 : 1;
+    for (int r = 0; r < rings; r++) {
+      float rad = 20.f + L + r * 13.f;
+      for (int k = 0; k < n; k++) {
+        float a = (r ? -s.ship.orbitAng * 1.3f : s.ship.orbitAng) + k * 6.2832f / n;
+        float bx = s.ship.x + ox + cosf(a) * rad, by = s.ship.y + oy + sinf(a) * rad;
+        float tx = -sinf(a) * (r ? -1 : 1), ty = cosf(a) * (r ? -1 : 1);
+        gfx::glow(sf, bx, by, 6, 6, ar * 0.5f, ag * 0.5f, ab * 0.5f);
+        line(sf, bx - tx * 5, by - ty * 5, bx + tx * 4, by + ty * 4, 0xFFFF, 230, 0, 0, 2);
+        line(sf, bx - tx * 8, by - ty * 8, bx - tx * 5, by - ty * 5, liveryAccent565(lv), 140);
+      }
+    }
   }
 }
 
@@ -432,65 +797,80 @@ void VgRenderer::drawVfx(Surface &sf, const GameSnap &s) {
       case VFX_WELD: plot(sf, (int)x, (int)y, 0xFFE8); plot(sf, (int)x + 1, (int)y, C_AMBER, 150); break;
       case VFX_FLASH: blitSprite(sf, v.col ? SPR_FLASH_C : SPR_FLASH_G, x, y, (int)(a * 255)); break;
       case VFX_RING: ringLine(sf, x, y, v.r * (0.3f + p * 0.9f), v.col ? C_LIME : C_CYAN, (int)(a * 255)); break;
+      case VFX_ARC:
+        lightning(sf, x, y, v.x2 + ox, v.y2 + oy, C_CYAN, (int)(a * 255), t / 30 + i * 131);
+        lightning(sf, x, y, v.x2 + ox, v.y2 + oy, 0xFFFF, (int)(a * 200), t / 30 + i * 977);
+        break;
+      case VFX_LEVEL: {   // a gold shockring and sparks rising off the hull
+        ringLine(sf, x, y, 8 + p * 40, C_GOLD, (int)(a * 255));
+        ringLine(sf, x, y, 6 + p * 30, 0xFFFF, (int)(a * 160));
+        for (int k = 0; k < 8; k++) {
+          float ang = k * 0.785f + p;
+          plot(sf, (int)(x + cosf(ang) * (10 + p * 26)), (int)(y + sinf(ang) * (10 + p * 26) - p * 10), C_GOLD, (int)(a * 255));
+        }
+        break;
+      }
+      case VFX_SALVAGE: plot(sf, (int)x, (int)y, C_LIME, (int)(a * 255)); plot(sf, (int)x + 1, (int)y, 0xFFFF, (int)(a * 180)); break;
     }
   }
 }
 
+void VgRenderer::drawToast(Surface &sf, const GameSnap &s) {
+  if (s.toastT <= 0 || !s.toast[0]) return;
+  float a = fminf(1.f, s.toastT / 0.35f);
+  int w = gfx::textWidth(F_SMALL, s.toast) + 16;
+  int x0 = 160 - w / 2, y0 = 16;
+  uint16_t c = s.toastCol == TC_DANGER ? C_MAGENTA : (s.toastCol == TC_ROUTE ? C_CYAN : (s.toastCol == TC_EPIC ? C_GOLD : C_LIME));
+  gfx::roundRect(sf, x0, y0, w, 15, 4, C_DARK, (int)(210 * a));
+  gfx::roundRectLine(sf, x0, y0, w, 15, 4, c, (int)(210 * a));
+  if (s.toastCol == TC_EPIC) gfx::glow(sf, 160, y0 + 7, w * 0.5f, 10, 0.25f * a, 0.2f * a, 0.0f);
+  gfx::text(sf, F_SMALL, 160, y0 + 3, s.toast, c, 1, (int)(255 * a));
+}
+
 void VgRenderer::drawPlay(Surface &sf, const GameSnap &s) {
   drawBackdrop(sf, s);
+  drawDeepSpace(sf, s);
   drawStars(sf, s);
+  drawHaven(sf, s);
   drawSetPiece(sf, s);
   drawQuest(sf, s);
-  for (int i = 0; i < s.nPickup; i++) {
-    const Pickup &p = s.pickups[i];
-    float x = p.x + ox, y = p.y + oy + sinf(p.bob) * 1.5f;
-    int spr = SPR_PK_CREDIT;
-    switch (p.kind) {
-      case PU_MODULE: {
-        static const int K[MOD_COUNT] = {SPR_PK_PULSE, SPR_PK_PULSE, SPR_PK_RAIL, SPR_PK_SCATTER, SPR_PK_HUNTER, SPR_PK_AEGIS, SPR_PK_TRACTOR};
-        spr = K[p.mod];
-        if (p.tier >= 2) gfx::glow(sf, x, y, 12, 10, 0.2f, 0.6f, 0.3f);
-        break;
-      }
-      case PU_XP: spr = p.tier == 0 ? SPR_PK_XP_S : (p.tier == 1 ? SPR_PK_XP_M : SPR_PK_XP_L); break;
-      case PU_REPAIR: spr = SPR_PK_REPAIR; break;
-      case PU_BOMB: spr = SPR_PK_BOMB; break;
-      case PU_CREDIT: spr = SPR_PK_CREDIT; break;
-      case PU_SCRAP: spr = (i % 3 == 0) ? SPR_SCRAP_0 : (i % 3 == 1 ? SPR_SCRAP_1 : SPR_SCRAP_2); break;
-    }
-    // an ejected module blinks while it can be re-caught
-    int a = (p.cooldown > 0 || (p.life < 2.5f && (t / 90) % 2)) ? 130 : 256;
-    // friend/foe language: everything you collect wears a pulsing lime halo
-    float pulse = 0.5f + 0.5f * sinf(t * 0.008f + i);
-    const SpriteRec &rr = SPRITES[spr];
-    float hr = (rr.w > rr.h ? rr.w : rr.h) * 0.5f + 2.5f + pulse * 1.5f;
-    ringLine(sf, x, y, hr, C_LIME, (int)(70 + 90 * pulse));
-    blitSprite(sf, spr, x, y, a);
-  }
+  drawPickups(sf, s);
   drawEnemies(sf, s);
+  drawBoss(sf, s);
+  int shotA = s.nProj > 50 ? 256 - (s.nProj - 50) * 12 / 10 : 256;
+  if (shotA < 140) shotA = 140;
   for (int i = 0; i < s.nProj; i++) {
     const Projectile &p = s.projs[i];
-    if (p.owner == PO_PLAYER) blitSprite(sf, p.spr, p.x + ox, p.y + oy, p.spr == SPR_SHOT_SCATTER ? 170 : 256);
+    if (p.owner == PO_PLAYER) blitSprite(sf, p.spr, p.x + ox, p.y + oy, p.spr == SPR_SHOT_SCATTER ? shotA * 2 / 3 : (p.spr == SPR_SHOT_RAIL ? 256 : shotA));
   }
-  for (int k = 0; k < VG_MAX_ALLY; k++)
-    if (s.allies[k].alive) blitSprite(sf, SPR_ESCORT_A, s.allies[k].x + ox, s.allies[k].y + oy);
+  drawWeapons(sf, s);
+  drawSquadron(sf, s);
   drawShip(sf, s);
-  // enemy fire on top of everything so it always reads
-  for (int i = 0; i < s.nProj; i++) {
+  for (int i = 0; i < s.nProj; i++) {   // enemy fire above everything so it always reads
     const Projectile &p = s.projs[i];
     if (p.owner == PO_ENEMY) blitSprite(sf, p.spr, p.x + ox, p.y + oy);
   }
-  drawVfx(sf, s);
-  if (s.scene == VG_PLAY && s.toastT > 0 && s.toast[0]) {
-    // minimal toast: a dark pill under the top edge, colour = good (lime) / danger (magenta) / route (cyan)
-    float a = fminf(1.f, fminf(s.toastT / 0.35f, 1.f));
-    int w = gfx::textWidth(F_SMALL, s.toast) + 16;
-    int x0 = 160 - w / 2, y0 = 16;
-    uint16_t c = s.toastCol == TC_DANGER ? C_MAGENTA : (s.toastCol == TC_ROUTE ? C_CYAN : C_LIME);
-    gfx::roundRect(sf, x0, y0, w, 15, 4, C_DARK, (int)(200 * a));
-    gfx::roundRectLine(sf, x0, y0, w, 15, 4, c, (int)(200 * a));
-    gfx::text(sf, F_SMALL, 160, y0 + 3, s.toast, c, 1, (int)(255 * a));
+  // void lances: dashed magenta warning, then a white-hot beam
+  for (int i = 0; i < VG_MAX_LANCE; i++) {
+    const Lance &l = s.lances[i];
+    if (!l.alive) continue;
+    bool firing = l.t >= l.warn && l.t < l.warn + l.fire;
+    float p = l.pos;
+    if (!firing) {
+      int a = (int)(90 + 140 * (l.t / l.warn));
+      if (l.vertical) line(sf, p + ox, 0, p + ox, 239, C_MAGENTA, a, 4, (int)(t / 30));
+      else line(sf, 0, p + oy, 319, p + oy, C_MAGENTA, a, 4, (int)(t / 30));
+    } else {
+      for (int o = -5; o <= 5; o++) {
+        uint16_t c = abs(o) <= 1 ? 0xFFFF : (abs(o) <= 3 ? C_MAGENTA : C_PLUM);
+        int a = 255 - abs(o) * 30;
+        if (l.vertical) line(sf, p + o + ox, 0, p + o + ox, 239, c, a);
+        else line(sf, 0, p + o + oy, 319, p + o + oy, c, a);
+      }
+    }
   }
+  drawVfx(sf, s);
+  if (s.scene == VG_PLAY) drawToast(sf, s);
   if (s.scene == VG_PLAY || s.scene == VG_PAUSE) {
     char buf[16];
     snprintf(buf, sizeof(buf), "%lu", (unsigned long)s.score);
@@ -498,20 +878,155 @@ void VgRenderer::drawPlay(Surface &sf, const GameSnap &s) {
   }
 }
 
+// ---------------------------------------------------------------- title: the ship you could become
+static void pill(Surface &sf, int x, int y, int w, int h, const char *txt, uint16_t c, bool hot) {
+  gfx::roundRect(sf, x, y, w, h, 6, C_DARK, 220);
+  gfx::roundRectLine(sf, x, y, w, h, 6, c, hot ? 255 : 170);
+  gfx::text(sf, F_UI, x + w / 2, y + h / 2 - 7, txt, c, 1);
+}
+
 void VgRenderer::drawTitle(Surface &sf, const GameSnap &s) {
-  gfx::vgrad(sf, 0, sf.y0, SCR_W, sf.h, pack565(0, 3, 4), pack565(2, 1, 3));
+  drawBackdrop(sf, s);
   drawStars(sf, s);
+  Ship show = s.ship;
+  show.stage = 2; show.vtier = 5; show.sockets = 8; show.alive = true;
+  show.hull = show.hullMax = 1; show.hitFlash = show.levelFlash = show.evolveFlash = 0; show.bombs = 0; show.shieldMax = 0;
+  static const uint8_t DEMO[8] = {MOD_PULSE, MOD_PULSE, MOD_RAIL, MOD_NOVA, MOD_HUNTER, MOD_HUNTER, MOD_BEAM, MOD_BEAM};
+  for (int i = 0; i < 8; i++) { show.hp[i] = Hardpoint(); show.hp[i].mod = DEMO[i]; show.hp[i].level = 10; show.hp[i].flash = 0; }
   float bob = sinf(t * 0.002f) * 3.f;
-  gfx::glow(sf, 160, 150 + bob, 40, 30, 0.0f, 0.25f, 0.15f);
-  blitSprite(sf, SPR_SHIP_S3, 160, 150 + bob);
-  blitSprite(sf, SPR_PLUME_L, 155, 177 + bob + (t / 60) % 2, 200);
-  blitSprite(sf, SPR_PLUME_L, 165, 177 + bob + (t / 70) % 2, 200);
-  gfx::text(sf, F_TITLE, 160, 46, "VOIDGUNNER", C_LIME, 1);
-  gfx::text(sf, F_SMALL, 160, 80, "Basalt Softworks", C_TEAL, 1);
-  if ((t / 600) % 2) gfx::text(sf, F_UI, 160, 204, "touch to launch", C_ICE, 1);
-  gfx::text(sf, F_SMALL, 160, 226, "drag fly  A overdrive  C bomb  B pause", C_DIM, 1);
-  if (s.hiScore) {
-    char buf[24]; snprintf(buf, sizeof(buf), "best %lu", (unsigned long)s.hiScore);
-    gfx::text(sf, F_SMALL, 160, 100, buf, C_DIM, 1);
+  show.x = 160; show.y = 128 + bob;
+  for (int i = 0; i < VG_TRAIL; i++) { show.trailX[i] = 160; show.trailY[i] = 128 + bob; }
+  gfx::glow(sf, 160, 132 + bob, 60, 40, 0.0f, 0.18f, 0.12f);
+  drawShipAt(sf, show, 160, 128 + bob, s.prof.livery, 256, true);
+  gfx::text(sf, F_TITLE, 160, 34, "VOIDGUNNER", C_LIME, 1);
+  gfx::text(sf, F_SMALL, 160, 64, "Basalt Softworks", C_TEAL, 1);
+  char buf[48];
+  snprintf(buf, sizeof(buf), "RANK %d   BEST %lu", s.rank, (unsigned long)(s.prof.bestScore > s.hiScore ? s.prof.bestScore : s.hiScore));
+  gfx::text(sf, F_SMALL, 160, 80, buf, C_DIM, 1);
+  bool blink = (t / 600) % 2;
+  pill(sf, 24, 186, 124, 30, "LAUNCH", C_LIME, blink);
+  pill(sf, 172, 186, 124, 30, "HANGAR", C_CYAN, false);
+  gfx::text(sf, F_SMALL, 86, 220, "A", C_DIM, 1);
+  gfx::text(sf, F_SMALL, 234, 220, "C", C_DIM, 1);
+}
+
+// ---------------------------------------------------------------- hangar
+void VgRenderer::drawHangar(Surface &sf, const GameSnap &s) {
+  gfx::vgrad(sf, 0, sf.y0, SCR_W, sf.h, pack565(1, 4, 5), pack565(1, 2, 2));
+  // bay floor grid in perspective
+  for (int k = 0; k < 9; k++) { float y = 150 + k * k * 1.2f; line(sf, 0, y, 205, y, C_TEAL, 40); }
+  for (int k = -6; k <= 6; k++) line(sf, 106 + k * 6, 150, 106 + k * 26, 240, C_TEAL, 35);
+  gfx::glow(sf, 106, 150, 70, 26, 0.0f, 0.2f, 0.15f);
+  int lv = s.prof.livery;
+  // rank badge
+  char buf[64];
+  snprintf(buf, sizeof(buf), "RANK %d", s.rank);
+  gfx::text(sf, F_UI, 8, 6, buf, C_LIME, 0);
+  gfx::roundRectLine(sf, 74, 10, 120, 8, 3, C_TEAL, 200);
+  gfx::fillA(sf, 76, 12, (int)(116 * clampf(s.rankFrac, 0, 1)), 4, C_LIME, 230);
+  char nx[30]; vgRankRewardText((uint8_t)(s.rank + 1), nx, sizeof(nx));
+  snprintf(buf, sizeof(buf), "NEXT: %s", nx);
+  gfx::text(sf, F_SMALL, 8, 24, buf, C_DIM, 0);
+  // pylons to unlocked outer sockets
+  int cx = 106, cy = 124;
+  for (int sd = -1; sd <= 1; sd += 2) {
+    if (s.startSockets > 4) line(sf, cx + sd * 22, cy + 14, cx + sd * 66, cy + 18, C_GREY, 220, 0, 0, 3);
+    if (s.startSockets > 6) line(sf, cx + sd * 66, cy + 18, cx + sd * 90, cy - 6, C_GREY, 200, 0, 0, 3);
+  }
+  blitSpriteEx(sf, SPR_PLUME_L, cx, cy + 46 + ((t / 60) % 2) * 2, 200, 0, 0, lv, 2);
+  blitSpriteEx(sf, SPR_SHIP_S1, cx, cy, 256, 0, 0, lv, 3);
+  // sockets
+  for (int sl = 0; sl < VG_HP_SLOTS; sl++) {
+    int x, y; vgHangarSocket(sl, x, y);
+    bool open = sl < s.startSockets, sel = sl == s.hangarSel;
+    uint8_t m = s.prof.loadout[sl];
+    if (open && m) hardpointGlyph(sf, m, (float)x, (float)y, 256, lv, t, 2);
+    float pr = sel ? 12.f + sinf(t * 0.01f) : 11.f;
+    ringLine(sf, (float)x, (float)y, pr, open ? (sel ? C_GOLD : C_LIME) : C_GREY, open ? 230 : 120);
+    if (sel) ringLine(sf, (float)x, (float)y, pr + 1, C_GOLD, 160);
+    if (!open) {   // padlock
+      gfx::fillA(sf, x - 3, y - 1, 7, 5, C_GREY, 200);
+      ringLine(sf, (float)x, (float)y - 2, 2.5f, C_GREY, 200);
+    }
+  }
+  // livery panel
+  gfx::roundRect(sf, 210, VG_HANGAR_LIV_Y0, 106, VG_HANGAR_LIV_Y1 - VG_HANGAR_LIV_Y0, 5, C_DARK, 210);
+  gfx::roundRectLine(sf, 210, VG_HANGAR_LIV_Y0, 106, VG_HANGAR_LIV_Y1 - VG_HANGAR_LIV_Y0, 5, C_TEAL, 200);
+  gfx::text(sf, F_SMALL, 263, VG_HANGAR_LIV_Y0 + 4, "LIVERY", C_DIM, 1);
+  gfx::text(sf, F_UI, 263, VG_HANGAR_LIV_Y0 + 18, VG_LIVERY_NAME[lv], liveryAccent565(lv), 1);
+  gfx::text(sf, F_UI, 213, VG_HANGAR_LIV_Y0 + 30, "<", C_LIME, 0);
+  gfx::text(sf, F_UI, 309, VG_HANGAR_LIV_Y0 + 30, ">", C_LIME, 0);
+  int nUn = 0, nextLocked = -1;
+  for (int l = 0; l < LV_COUNT; l++) { if (s.prof.livUnlocked & (1u << l)) nUn++; else if (nextLocked < 0) nextLocked = l; }
+  snprintf(buf, sizeof(buf), "%d/%d", nUn, (int)LV_COUNT);
+  gfx::text(sf, F_SMALL, 263, VG_HANGAR_LIV_Y0 + 38, buf, C_DIM, 1);
+  if (nextLocked >= 0) {
+    gfx::text(sf, F_SMALL, 263, VG_HANGAR_LIV_Y1 + 4, VG_LIVERY_NAME[nextLocked], C_GREY, 1);
+    gfx::text(sf, F_SMALL, 263, VG_HANGAR_LIV_Y1 + 16, VG_LIVERY_REQ[nextLocked], C_DIM, 1);
+  }
+  // selected socket info
+  static const char *SLOT[VG_HP_SLOTS] = {"LEFT WING", "RIGHT WING", "NOSE", "CORE", "LEFT OUTRIGGER", "RIGHT OUTRIGGER", "LEFT WINGTIP", "RIGHT WINGTIP"};
+  int sel = s.hangarSel;
+  gfx::text(sf, F_SMALL, 263, 118, SLOT[sel], C_DIM, 1);
+  if (sel < s.startSockets) {
+    uint8_t m = s.prof.loadout[sel];
+    gfx::text(sf, F_UI, 263, 130, m ? VG_MOD_NAME[m] : "EMPTY", m ? C_LIME : C_GREY, 1);
+    gfx::text(sf, F_SMALL, 263, 148, VG_MOD_DESC[m], C_DIM, 1);
+    if (m) { snprintf(buf, sizeof(buf), "START LV %d", s.startLevel); gfx::text(sf, F_SMALL, 263, 160, buf, C_TEAL, 1); }
+  } else {
+    int need = 0;
+    for (int r = 1; r < 40 && !need; r++) {
+      char tb[30]; vgRankRewardText((uint8_t)r, tb, sizeof(tb));
+      int ns = 0; if (sscanf(tb, "%d START HARDPOINTS", &ns) == 1 && ns > sel) need = r;
+    }
+    gfx::text(sf, F_UI, 263, 130, "LOCKED", C_GREY, 1);
+    snprintf(buf, sizeof(buf), "UNLOCKS AT RANK %d", need);
+    gfx::text(sf, F_SMALL, 263, 148, buf, C_DIM, 1);
+  }
+  snprintf(buf, sizeof(buf), "BEST %lu  SECTOR %u  LV %u  RUNS %u", (unsigned long)s.prof.bestScore, s.prof.bestSector, s.prof.bestLevel, s.prof.runs);
+  gfx::text(sf, F_SMALL, 160, 184, buf, C_DIM, 1);
+  pill(sf, VG_HANGAR_BACK_X0, VG_HANGAR_BTN_Y0, VG_HANGAR_BACK_X1 - VG_HANGAR_BACK_X0, 26, "BACK", C_CYAN, false);
+  pill(sf, VG_HANGAR_LAUNCH_X0, VG_HANGAR_BTN_Y0, VG_HANGAR_LAUNCH_X1 - VG_HANGAR_LAUNCH_X0, 26, "LAUNCH", C_LIME, (t / 600) % 2);
+  gfx::text(sf, F_SMALL, 160, 196, "TAP A SOCKET, TAP AGAIN TO SWAP", C_TEAL, 1);
+}
+
+void VgRenderer::drawOver(Surface &sf, const GameSnap &s) {
+  gfx::dim(sf, 0, sf.y0, SCR_W, sf.h, 150);
+  char buf[72];
+  gfx::text(sf, F_TITLE, 160, 30, "HULL LOST", C_LIME, 1);
+  snprintf(buf, sizeof(buf), "%lu", (unsigned long)s.score);
+  gfx::text(sf, F_UI, 160, 64, buf, C_ICE, 1);
+  snprintf(buf, sizeof(buf), "SECTOR %u   PILOT LV %u   KILLS %lu", s.stats.sectors, s.ship.level, (unsigned long)s.stats.kills);
+  gfx::text(sf, F_SMALL, 160, 88, buf, C_DIM, 1);
+  snprintf(buf, sizeof(buf), "RANK XP +%lu", (unsigned long)s.award.rankXp);
+  gfx::text(sf, F_UI, 160, 108, buf, C_TEAL, 1);
+  gfx::roundRectLine(sf, 90, 128, 140, 8, 3, C_TEAL, 200);
+  gfx::fillA(sf, 92, 130, (int)(136 * clampf(s.rankFrac, 0, 1)), 4, C_LIME, 230);
+  snprintf(buf, sizeof(buf), "RANK %d", s.rank);
+  gfx::text(sf, F_SMALL, 160, 140, buf, C_LIME, 1);
+  for (int i = 0; i < s.award.nUnlock; i++) {
+    gfx::glow(sf, 160, 160 + i * 13, 80, 6, 0.12f, 0.1f, 0.0f);
+    gfx::text(sf, F_SMALL, 160, 154 + i * 13, s.award.unlock[i], C_GOLD, 1);
+  }
+  gfx::text(sf, F_SMALL, 160, 220, "tap or button", C_DIM, 1);
+}
+
+void VgRenderer::strip(Surface &sf, const GameSnap &s) {
+  switch (s.scene) {
+    case VG_TITLE: drawTitle(sf, s); break;
+    case VG_HANGAR: drawHangar(sf, s); break;
+    default:
+      drawPlay(sf, s);
+      if (s.scene == VG_PAUSE) {
+        gfx::dim(sf, 0, sf.y0, SCR_W, sf.h, 140);
+        gfx::text(sf, F_TITLE, 160, 90, "PAUSED", C_ICE, 1);
+        gfx::text(sf, F_SMALL, 160, 124, "B resume    C abandon run", C_DIM, 1);
+      }
+      if (s.scene == VG_OVER) drawOver(sf, s);
+      break;
+  }
+  if (s.prof.fps) {
+    char b[12]; snprintf(b, sizeof(b), "%d", (int)(fps + 0.5f));
+    gfx::text(sf, F_SMALL, 314, 3, b, C_AMBER, 2);
   }
 }

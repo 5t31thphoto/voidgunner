@@ -4,7 +4,7 @@
 
 #define ATLAS_W 256
 #define ATLAS_H 330
-#define ATLAS_COUNT 93
+#define ATLAS_COUNT 94
 
 struct SpriteRec { uint16_t x, y, w, h; int16_t ox, oy; };
 
@@ -56,52 +56,53 @@ enum SpriteId : uint16_t {
   SPR_PK_AEGIS = 44,
   SPR_PK_BOMB = 45,
   SPR_PK_CREDIT = 46,
-  SPR_PK_HUNTER = 47,
-  SPR_PK_PULSE = 48,
-  SPR_PK_RAIL = 49,
-  SPR_PK_REPAIR = 50,
-  SPR_PK_SCATTER = 51,
-  SPR_PK_TRACTOR = 52,
-  SPR_PK_XP_L = 53,
-  SPR_PK_XP_M = 54,
-  SPR_PK_XP_S = 55,
-  SPR_PLUME_L = 56,
-  SPR_PLUME_S = 57,
-  SPR_RECEPT_OFF = 58,
-  SPR_RECEPT_ON = 59,
-  SPR_RELAY_CUE = 60,
-  SPR_RELAY_OFF = 61,
-  SPR_RELAY_ON = 62,
-  SPR_ROCK_0 = 63,
-  SPR_ROCK_1 = 64,
-  SPR_ROCK_2 = 65,
-  SPR_ROCK_S = 66,
-  SPR_SCOUT_A = 67,
-  SPR_SCOUT_B = 68,
-  SPR_SCOUT_C = 69,
-  SPR_SCOUT_D = 70,
-  SPR_SCOUT_E = 71,
-  SPR_SCRAP_0 = 72,
-  SPR_SCRAP_1 = 73,
-  SPR_SCRAP_2 = 74,
-  SPR_SHIELD_BUB = 75,
-  SPR_SHIP_S1 = 76,
-  SPR_SHIP_S2 = 77,
-  SPR_SHIP_S3 = 78,
-  SPR_SHOT_BASE = 79,
-  SPR_SHOT_MISSILE = 80,
-  SPR_SHOT_PULSE = 81,
-  SPR_SHOT_RAIL = 82,
-  SPR_SHOT_SCATTER = 83,
-  SPR_SIREN_G = 84,
-  SPR_SIREN_P = 85,
-  SPR_SIREN_R = 86,
-  SPR_SPIDER_A = 87,
-  SPR_TURRET_A = 88,
-  SPR_TURRET_B = 89,
-  SPR_VORTEX_P = 90,
-  SPR_VORTEX_T = 91,
-  SPR_WRECK = 92,
+  SPR_PK_DATA = 47,
+  SPR_PK_HUNTER = 48,
+  SPR_PK_PULSE = 49,
+  SPR_PK_RAIL = 50,
+  SPR_PK_REPAIR = 51,
+  SPR_PK_SCATTER = 52,
+  SPR_PK_TRACTOR = 53,
+  SPR_PK_XP_L = 54,
+  SPR_PK_XP_M = 55,
+  SPR_PK_XP_S = 56,
+  SPR_PLUME_L = 57,
+  SPR_PLUME_S = 58,
+  SPR_RECEPT_OFF = 59,
+  SPR_RECEPT_ON = 60,
+  SPR_RELAY_CUE = 61,
+  SPR_RELAY_OFF = 62,
+  SPR_RELAY_ON = 63,
+  SPR_ROCK_0 = 64,
+  SPR_ROCK_1 = 65,
+  SPR_ROCK_2 = 66,
+  SPR_ROCK_S = 67,
+  SPR_SCOUT_A = 68,
+  SPR_SCOUT_B = 69,
+  SPR_SCOUT_C = 70,
+  SPR_SCOUT_D = 71,
+  SPR_SCOUT_E = 72,
+  SPR_SCRAP_0 = 73,
+  SPR_SCRAP_1 = 74,
+  SPR_SCRAP_2 = 75,
+  SPR_SHIELD_BUB = 76,
+  SPR_SHIP_S1 = 77,
+  SPR_SHIP_S2 = 78,
+  SPR_SHIP_S3 = 79,
+  SPR_SHOT_BASE = 80,
+  SPR_SHOT_MISSILE = 81,
+  SPR_SHOT_PULSE = 82,
+  SPR_SHOT_RAIL = 83,
+  SPR_SHOT_SCATTER = 84,
+  SPR_SIREN_G = 85,
+  SPR_SIREN_P = 86,
+  SPR_SIREN_R = 87,
+  SPR_SPIDER_A = 88,
+  SPR_TURRET_A = 89,
+  SPR_TURRET_B = 90,
+  SPR_VORTEX_P = 91,
+  SPR_VORTEX_T = 92,
+  SPR_WRECK = 93,
   SPR_COUNT
 };
 
@@ -116,13 +117,13 @@ static const SpriteRec SPRITES[SPR_COUNT] = {
   {194, 290, 9, 14, 4, 7},  // core_cell
   {67, 290, 14, 15, 7, 7},  // drone_salv
   {233, 270, 3, 18, 1, 9},  // ebeam
-  {139, 307, 3, 11, 1, 5},  // ebolt_m
-  {251, 307, 2, 7, 1, 3},  // ebolt_p
-  {242, 307, 8, 8, 4, 4},  // eorb_m
-  {1, 321, 8, 8, 4, 4},  // eorb_p
-  {223, 307, 8, 9, 4, 4},  // eorb_v
+  {153, 307, 3, 11, 1, 5},  // ebolt_m
+  {31, 321, 2, 7, 1, 3},  // ebolt_p
+  {1, 321, 8, 8, 4, 4},  // eorb_m
+  {10, 321, 8, 8, 4, 4},  // eorb_p
+  {237, 307, 8, 9, 4, 4},  // eorb_v
   {82, 290, 13, 15, 6, 7},  // escort_a
-  {143, 307, 10, 10, 5, 5},  // eswirl
+  {157, 307, 10, 10, 5, 5},  // eswirl
   {108, 270, 18, 18, 9, 9},  // flash_c
   {51, 290, 15, 16, 7, 8},  // flash_g
   {132, 163, 92, 38, 46, 19},  // freighter
@@ -133,26 +134,27 @@ static const SpriteRec SPRITES[SPR_COUNT] = {
   {235, 120, 18, 24, 9, 12},  // gate_r
   {94, 204, 42, 32, 21, 16},  // gunship_a
   {203, 1, 23, 46, 11, 23},  // heavy_a
-  {213, 307, 9, 9, 4, 4},  // hit_0
+  {227, 307, 9, 9, 4, 4},  // hit_0
   {1, 307, 13, 13, 6, 6},  // hit_1
   {127, 270, 18, 18, 9, 9},  // hit_2
   {58, 243, 25, 24, 12, 12},  // hit_3
   {173, 204, 29, 28, 14, 14},  // hit_4
-  {187, 307, 9, 10, 4, 5},  // hp_aegis
+  {201, 307, 9, 10, 4, 5},  // hp_aegis
   {248, 290, 5, 12, 2, 6},  // hp_hunter
   {103, 290, 5, 15, 2, 7},  // hp_pulse
   {237, 270, 6, 17, 3, 8},  // hp_rail
   {109, 290, 5, 15, 2, 7},  // hp_scatter
-  {130, 307, 8, 11, 4, 5},  // hp_tractor
+  {144, 307, 8, 11, 4, 5},  // hp_tractor
   {1, 243, 32, 26, 16, 13},  // inter_a
   {149, 290, 14, 14, 7, 7},  // mine_a
   {164, 290, 14, 14, 7, 7},  // mine_hot
-  {99, 307, 12, 12, 6, 6},  // muzzle_m
-  {232, 307, 9, 8, 4, 4},  // muzzle_s
+  {113, 307, 12, 12, 6, 6},  // muzzle_m
+  {246, 307, 9, 8, 4, 4},  // muzzle_s
   {165, 270, 17, 18, 8, 9},  // node_core
   {115, 290, 16, 14, 8, 7},  // pk_aegis
-  {112, 307, 11, 12, 5, 6},  // pk_bomb
-  {197, 307, 9, 10, 4, 5},  // pk_credit
+  {126, 307, 11, 12, 5, 6},  // pk_bomb
+  {211, 307, 9, 10, 4, 5},  // pk_credit
+  {71, 307, 13, 12, 6, 6},  // pk_data
   {132, 290, 16, 14, 8, 7},  // pk_hunter
   {214, 290, 16, 13, 8, 6},  // pk_pulse
   {39, 307, 16, 12, 8, 6},  // pk_rail
@@ -160,8 +162,8 @@ static const SpriteRec SPRITES[SPR_COUNT] = {
   {231, 290, 16, 13, 8, 6},  // pk_scatter
   {15, 307, 12, 13, 6, 6},  // pk_tractor
   {96, 290, 6, 15, 3, 7},  // pk_xp_l
-  {124, 307, 5, 12, 2, 6},  // pk_xp_m
-  {207, 307, 5, 10, 2, 5},  // pk_xp_s
+  {138, 307, 5, 12, 2, 6},  // pk_xp_m
+  {221, 307, 5, 10, 2, 5},  // pk_xp_s
   {76, 270, 11, 19, 5, 9},  // plume_l
   {244, 270, 6, 17, 3, 8},  // plume_s
   {216, 243, 19, 20, 9, 10},  // recept_off
@@ -178,21 +180,21 @@ static const SpriteRec SPRITES[SPR_COUNT] = {
   {41, 270, 17, 19, 8, 9},  // scout_c
   {200, 270, 16, 18, 8, 9},  // scout_d
   {88, 270, 19, 18, 9, 9},  // scout_e
-  {154, 307, 10, 10, 5, 5},  // scrap_0
-  {165, 307, 10, 10, 5, 5},  // scrap_1
-  {176, 307, 10, 10, 5, 5},  // scrap_2
+  {168, 307, 10, 10, 5, 5},  // scrap_0
+  {179, 307, 10, 10, 5, 5},  // scrap_1
+  {190, 307, 10, 10, 5, 5},  // scrap_2
   {191, 120, 43, 40, 21, 20},  // shield_bub
   {203, 204, 23, 28, 11, 14},  // ship_s1
   {137, 204, 35, 31, 17, 15},  // ship_s2
   {94, 163, 37, 40, 18, 20},  // ship_s3
-  {10, 321, 5, 8, 2, 4},  // shot_base
+  {19, 321, 5, 8, 2, 4},  // shot_base
   {251, 270, 3, 12, 1, 6},  // shot_missile
-  {16, 321, 5, 8, 2, 4},  // shot_pulse
+  {25, 321, 5, 8, 2, 4},  // shot_pulse
   {251, 204, 3, 22, 1, 11},  // shot_rail
   {28, 307, 10, 13, 5, 6},  // shot_scatter
   {56, 307, 14, 12, 7, 6},  // siren_g
-  {71, 307, 13, 12, 6, 6},  // siren_p
-  {85, 307, 13, 12, 6, 6},  // siren_r
+  {85, 307, 13, 12, 6, 6},  // siren_p
+  {99, 307, 13, 12, 6, 6},  // siren_r
   {34, 243, 23, 25, 11, 12},  // spider_a
   {1, 270, 19, 19, 9, 9},  // turret_a
   {21, 270, 19, 19, 9, 9},  // turret_b

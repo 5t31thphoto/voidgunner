@@ -22,6 +22,13 @@ enum SndId : uint8_t {
   S_STEP,       // VoidGunner: a chime at param semitones (quest progress climbs in pitch)
   S_ALARM,      // VoidGunner: two-tone siren
   S_WARP,       // VoidGunner: rising sweep of notes
+  S_ARC,        // chain lightning crackle
+  S_NOVA,       // radial blast
+  S_BEAM,       // beam hum tick
+  S_LEVEL,      // pilot level up
+  S_SALVAGE,    // module broken down for parts
+  S_RESCUE,     // wingman joins
+  S_DATA,       // data card
   S_COUNT
 };
 

@@ -4,16 +4,22 @@ import os, sys
 from PIL import Image, ImageDraw, ImageFont
 F = sys.argv[1] if len(sys.argv) > 1 else "/tmp/vg_shots"
 os.makedirs("website/img", exist_ok=True); os.makedirs("docs/guide_img", exist_ok=True)
-def shot(t): return Image.open(f"{F}/title.ppm" if t == "title" else f"{F}/shot_{t}.ppm").convert("RGB")
+def shot(t):
+    if t in ("title", "hangar"): return Image.open(f"{F}/demo/{t}.ppm").convert("RGB")
+    return Image.open(f"{F}/shot_{t}.ppm").convert("RGB")
 def big(im, k=2): return im.resize((im.size[0] * k, im.size[1] * k), Image.NEAREST)
-WEB = {"title": "title", "52.0": "defend", "91.3": "fork", "157.0": "warpgate", "200.0": "salvage", "363.0": "citadel", "580.0": "leviathan"}
+WEB = {"title": "title", "hangar": "hangar", "52.0": "defend", "365.0": "warpgate", "91.0": "fork",
+       "610.0": "salvage", "800.0": "flagship", "1445.0": "leviathan", "1560.0": "seraph"}
 for t, n in WEB.items(): big(shot(t)).save(f"website/img/screen_{n}.png", optimize=True)
-GUIDE = {"title": "title", "20.6": "relay", "52.0": "defend", "70.0": "module_toast", "91.3": "fork", "92.6": "warp", "118.0": "gates",
-         "157.0": "jumpstart", "200.0": "salvage", "363.0": "citadel", "433.6": "tow", "485.1": "hostile_fire", "485.4": "core_overload", "580.0": "leviathan"}
+GUIDE = {"title": "title", "hangar": "hangar", "19.5": "relay", "52.0": "defend", "91.0": "fork", "92.8": "warp",
+         "119.0": "gates", "150.0": "tow", "196.0": "leviathan_g1", "238.0": "courier", "365.0": "jumpstart",
+         "380.8": "evolution", "610.0": "salvage", "800.0": "flagship", "1000.6": "courier_drop", "1048.0": "leviathan_g2",
+         "1180.0": "tier_halo", "1312.4": "core_overload", "1445.0": "leviathan_g4", "1560.0": "tier_seraph",
+         "1700.0": "depth5_lance", "1840.0": "citadel_deep", "1955.0": "game_over"}
 for t, n in GUIDE.items(): big(shot(t)).save(f"docs/guide_img/{n}.png", optimize=True)
-for t, n in [("70.0", "ship_modules"), ("206.0", "ship_shield"), ("485.1", "ship_damaged")]:
+for t, n in [("380.8", "ship_modules"), ("1560.0", "ship_seraph"), ("1311.0", "ship_damaged")]:
     x, y = [int(v) for v in open(f"{F}/shot_{t}.txt").read().split()]
-    big(shot(t).crop((x - 36, y - 34, x + 36, y + 30)), 4).save(f"docs/guide_img/{n}.png")
+    big(shot(t).crop((x - 48, y - 34, x + 48, y + 30)), 3).save(f"docs/guide_img/{n}.png")
 S = "assets/sprites"
 groups = [("YOURS  -  lime + teal: collect it, protect it, fly it", (135, 240, 60),
            ["ship_s1", "ship_s2", "ship_s3", "escort_a", "shot_base", "shot_pulse", "shot_rail", "shot_scatter", "pk_pulse", "pk_rail", "pk_hunter",

@@ -119,6 +119,7 @@ add("pk_xp_l", "E", (1336, 626, 1386, 748), h=15, pal="friendly")
 add("pk_tractor", "W", ("cell", 13, 4), h=13, pal="friendly")
 add("pk_repair",  "W", ("cell", 11, 4), h=14, pal="friendly")
 add("pk_bomb",    "W", ("cell", 2, 5), h=12, pal="friendly")
+add("pk_data",    "Q", ("cell", 11, 3), h=12, pal="friendly")
 add("pk_credit",  "W", ("cell", 11, 3), h=10, pal="friendly")
 
 # ---------------------------------------------------------------- world hazards

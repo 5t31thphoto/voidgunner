@@ -10,6 +10,8 @@ g++ -std=gnu++11 -O2 -DPINHOST -DVOIDGUNNER_HOST -g -Wall -Wextra -Wno-unused-pa
   src/game/game.cpp \
   src/game/world.cpp \
   src/game/quest.cpp \
+  src/game/weapons.cpp \
+  src/game/meta.cpp \
   src/game/vg_app.cpp \
   src/gen/sprites_data.cpp \
   src/engine/audio.cpp \
