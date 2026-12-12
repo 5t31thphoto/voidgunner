@@ -1,0 +1,11 @@
+name = NEON REEF
+hull = #10202A
+paint = #0E3A44
+trim = #06141A
+glow = #8CF03C
+pattern = scales
+pattern_color = #2AD8C0
+pattern_color2 = #B8FF60
+pattern_on = hull, paint
+pattern_scale = 3
+anim = pulse

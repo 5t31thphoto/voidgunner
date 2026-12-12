@@ -25,17 +25,17 @@ text logs. You read everything off the ship and the world.
 
 ## Hangar and meta progression (`meta.cpp`)
 
-The title screen has **LAUNCH** and **HANGAR**. Rank XP from every run raises your rank, which unlocks:
-- more starting hardpoints
-- modules for the starting loadout
-- a higher starting module level
-- extra bombs and a wingman at launch
+The title screen has **LAUNCH** and **HANGAR**. Unlocks drip out blind, over many hours of play:
+- **Launch hardpoints** (2 to 8) from total flight time: the hardpoint signal bar is the only visible goal
+- **Hangar drops** bought with salvage at game over: new module types, +1 start level per module, shield generators, hull plating, bomb racks, wingman and drone bays
+- **Proficiency**: modules you fly get permanent boosts while equipped (tiers 1 to 10)
+- **Liveries**: 91 procedural skins (indexed palettes plus patterns, some animated), plus your own `.txt` skins from the SD card
 
-Achievements unlock 8 liveries (palette swaps across hull, plumes, drones, wingmen and halo). Reaching module level 6 in a run ("mastery") also unlocks that module. The profile is saved on the device (`vg_profile`). Details: `docs/DEV_GUIDE.md`.
+Saves go to the SD card under `/voidgunner` (`profile.sav`, `settings.sav`, `skins/`). Without a card the game falls back to flash and writes only at game over. Details: the Field Guide (`website/guide.html`) sections 9, 11 and 12.
 
 ## Colour language
 
-Lime and teal are **yours** (ship, shots, allies, pickups, quest objects). Plum and magenta are **hostile** (enemy lights, all enemy fire, armed hazards, boss cores). Grey is **solid**. Pickups also wear a pulsing lime halo. The slicer enforces this with its `PAL` table, so tag new sprites `hostile`, `fire` or `friendly`. Dev notes with screenshots: `docs/DEV_GUIDE.md` (or `docs/dev-guide.html`).
+Lime and teal are **yours** (ship, shots, allies, pickups, quest objects). Plum and magenta are **hostile** (enemy lights, all enemy fire, armed hazards, boss cores). Grey is **solid**. Pickups also wear a pulsing lime halo. The slicer enforces this with its `PAL` table, so tag new sprites `hostile`, `fire` or `friendly`. Field Guide with screenshots: `website/guide.html` (the web flasher's second page; offline copy `docs/field-guide.html`).
 
 ## Systems
 
@@ -94,7 +94,11 @@ VG_NODODGE=1 tools/host/vghost - 1800 7 15 2            # clumsy pilot: exercise
 
 The bot plays the quests (cued relays, next gate, towing, forks, the warp shortcut), dodges, and uses overdrive and bombs. The log shows every scroll state, chunk, quest outcome, tag change, mount/eject and evolution.
 
-Screenshots for the website and the dev guide: `sh tools/host/make_shots.sh`.
+Screenshots for the website and the Field Guide: `sh tools/host/make_shots.sh`.
+
+**Field Guide:** the source is `docs/DEV_GUIDE.md`. `python3 tools/host/make_guide.py` builds `website/guide.html` (images copied to `website/img/guide/`) and the self-contained `docs/field-guide.html`.
+
+**Livery Studio:** `python3 tools/livery_studio/build_studio.py` bakes the hull sprites and built-in liveries into `website/downloads/voidgunner_livery_studio.py` (one stdlib-only file; rerun after changing `skins.cpp` or re-baking skins). `python3 tools/livery_studio/guide_images.py` redraws the livery images in the guide. Example liveries for download: `website/downloads/voidgunner-custom-liveries.zip` (from `sd_card/voidgunner/skins/`).
 
 ## CI / Web flasher
 

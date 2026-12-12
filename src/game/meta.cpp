@@ -1,8 +1,19 @@
 // VOIDGUNNER — meta progression: the profile that survives between runs.
-// Rank (from rank XP earned every run) unlocks starting hardpoints, modules and levels for the
-// hangar loadout; achievements unlock liveries; reaching level 6 with a module in a run
-// ("mastery") unlocks it for the loadout too. Every run still launches from Haven.
+//
+// Everything persistent drips out blind, on gameplay, never on a calendar:
+//   * Salvage (earned by flying: time, sectors, bosses, quests, data, pilots) buys HANGAR DROPS at
+//     game over. Each drop is one random unlock from a gated pool: a module type for the loadout,
+//     +1 start level for one module, a shield generator, hull plating, a start bomb, a wingman bay,
+//     a drone bay. Costs climb with every drop, so a fully maxed ship is a very long grind.
+//   * LAUNCH HARDPOINTS come from the hardpoint signal: total flight time (2 -> 8 over ~28 hours).
+//     The signal bar is the one goal the hangar shows.
+//   * PROFICIENCY: every module you fly with gains proficiency (its in-run XP plus time equipped).
+//     Tiers 1..10 boost that module whenever it is equipped (damage, fire rate, module XP).
+//     It never unlocks anything.
+//   * LIVERIES are the generous payout: rolls at game over plus feat drops mid-run.
+// Every run still launches from Haven at pilot level 1.
 #include "game.h"
+#include "skins.h"
 #include "../engine/audio.h"
 #include <string.h>
 #include <stdio.h>
@@ -10,180 +21,292 @@
 const char *VG_MOD_DESC[MOD_COUNT] = {"empty socket", "rapid bolts", "piercing lance", "plasma fan", "homing missiles",
                                       "shield charges", "magnet + tow beam", "chain lightning", "blade ring",
                                       "radial blast", "continuous lance"};
-const char *VG_LIVERY_NAME[LV_COUNT] = {"STANDARD", "ARCTIC", "VERDANT", "COBALT", "SOLAR", "OBSIDIAN", "SERAPH", "PRISM"};
-const char *VG_LIVERY_REQ[LV_COUNT] = {"", "REACH SECTOR 5", "SAVE 5 FREIGHTERS", "DEFEAT 10 BOSSES", "REACH PILOT LV 25",
-                                       "COMPLETE A STAR CHART", "BREAK THE ARMADA", "REACH SECTOR 20"};
 
-enum RewardType : uint8_t { RR_MOD = 0, RR_SOCKETS, RR_LEVEL, RR_BOMB, RR_WING };
-struct RankReward { uint8_t type, val; };
-// rank n (1-based) gives REWARDS[n-1]; past the table, every 3rd rank raises the start level (to 7)
-static const RankReward REWARDS[] = {
-  {RR_MOD, MOD_RAIL}, {RR_SOCKETS, 3}, {RR_MOD, MOD_SCATTER}, {RR_LEVEL, 2}, {RR_MOD, MOD_HUNTER},
-  {RR_SOCKETS, 4}, {RR_MOD, MOD_AEGIS}, {RR_BOMB, 1}, {RR_MOD, MOD_TRACTOR}, {RR_LEVEL, 3},
-  {RR_MOD, MOD_ARC}, {RR_WING, 1}, {RR_SOCKETS, 6}, {RR_MOD, MOD_ORBIT}, {RR_LEVEL, 4},
-  {RR_MOD, MOD_NOVA}, {RR_BOMB, 1}, {RR_MOD, MOD_BEAM}, {RR_SOCKETS, 8}, {RR_LEVEL, 5},
-};
-static const int NREW = (int)(sizeof(REWARDS) / sizeof(REWARDS[0]));
+// hardpoint signal: hours of total flight for launch hardpoints 3..8
+static const float SIGNAL_H[6] = {3.f, 7.f, 11.5f, 16.5f, 22.f, 28.f};
+static uint32_t signalSec(int sockets) { return sockets < 2 ? 0 : (uint32_t)(SIGNAL_H[sockets - 2 < 6 ? sockets - 2 : 5] * 3600.f); }
+static uint32_t dropCost(uint32_t n) { return 2000u + 80u * n; }
+#define VG_START_LV_MAX 8
 
-uint32_t Game::rankXpAt(uint8_t r) { return (uint32_t)r * 250u + (uint32_t)r * r * 75u; }
-uint8_t Game::rankOf(uint32_t xp) {
-  uint8_t r = 0;
-  while (r < 60 && rankXpAt((uint8_t)(r + 1)) <= xp) r++;
-  return r;
+uint32_t Game::profTierXp(uint8_t t) { return 900u * t * t; }
+uint8_t Game::profTier(uint32_t xp) {
+  uint8_t t = 0;
+  while (t < 10 && xp >= profTierXp((uint8_t)(t + 1))) t++;
+  return t;
 }
-
-uint8_t Game::startSockets() const {
-  uint8_t s = 2, r = rank();
-  for (int i = 0; i < NREW && i < r; i++) if (REWARDS[i].type == RR_SOCKETS) s = REWARDS[i].val;
-  return s;
+float Game::signalFrac() const {
+  if (prof.sockets >= VG_HP_SLOTS) return 1.f;
+  uint32_t a = prof.sockets > 2 ? signalSec(prof.sockets - 1) : 0, b = signalSec(prof.sockets);
+  float f = (float)((int32_t)prof.flightSec - (int32_t)a) / (float)(b - a);
+  return f < 0 ? 0 : (f > 1 ? 1 : f);
 }
-uint8_t Game::startLevel() const {
-  uint8_t l = 1, r = rank();
-  for (int i = 0; i < NREW && i < r; i++) if (REWARDS[i].type == RR_LEVEL) l = REWARDS[i].val;
-  if (r > NREW) { int extra = (r - NREW) / 3; l = (uint8_t)(l + extra); }
-  return l > 7 ? 7 : l;
-}
-static uint8_t countRewards(uint8_t r, uint8_t type) {
-  uint8_t n = 0;
-  for (int i = 0; i < NREW && i < r; i++) if (REWARDS[i].type == type) n++;
-  return n;
-}
-
-const char *vgRankRewardText(uint8_t rank, char *buf, int n) {
-  if (rank == 0) { snprintf(buf, n, "-"); return buf; }
-  if (rank > NREW) {
-    if ((rank - NREW) % 3 == 0 && 5 + (rank - NREW) / 3 <= 7) snprintf(buf, n, "START LV %d", 5 + (rank - NREW) / 3);
-    else snprintf(buf, n, "BRAGGING RIGHTS");
-    return buf;
-  }
-  const RankReward &rw = REWARDS[rank - 1];
-  switch (rw.type) {
-    case RR_MOD: snprintf(buf, n, "%s FOR LOADOUT", VG_MOD_NAME[rw.val]); break;
-    case RR_SOCKETS: snprintf(buf, n, "%d START HARDPOINTS", rw.val); break;
-    case RR_LEVEL: snprintf(buf, n, "START MODULES LV %d", rw.val); break;
-    case RR_BOMB: snprintf(buf, n, "+1 START BOMB"); break;
-    default: snprintf(buf, n, "START WITH A WINGMAN"); break;
-  }
-  return buf;
+bool Game::liveryOwned(int id) const {
+  if (id < 0) return false;
+  if (id < skinBuiltinCount()) return id < VG_PROF_LIVERIES && (prof.livBits[id >> 3] & (1u << (id & 7)));
+  return id < skinCount();   // mod skins from the SD card are always yours
 }
 
 void Game::sanitizeProfile() {
-  if (prof.magic != VG_PROFILE_MAGIC) { prof = Profile(); memset(prof.loadout, 0, sizeof(prof.loadout)); prof.loadout[0] = MOD_PULSE; }
+  prof.startLv[MOD_PULSE] = prof.startLv[MOD_PULSE] ? prof.startLv[MOD_PULSE] : 1;
+  for (int m = 1; m < MOD_COUNT; m++) {
+    if (prof.startLv[m] > VG_START_LV_MAX) prof.startLv[m] = VG_START_LV_MAX;
+    if (prof.startLv[m]) prof.modUnlocked |= (uint16_t)(1u << m);
+    else if (prof.modUnlocked & (1u << m)) prof.startLv[m] = 1;
+  }
   prof.modUnlocked |= 1u << MOD_PULSE;
-  uint8_t r = rank();
-  for (int i = 0; i < NREW && i < r; i++) if (REWARDS[i].type == RR_MOD) prof.modUnlocked |= (uint16_t)(1u << REWARDS[i].val);
-  prof.livUnlocked |= 1u << LV_STANDARD;
-  if (prof.livery >= LV_COUNT || !(prof.livUnlocked & (1u << prof.livery))) prof.livery = LV_STANDARD;
+  if (prof.sockets < 2) prof.sockets = 2;
+  if (prof.sockets > VG_HP_SLOTS) prof.sockets = VG_HP_SLOTS;
+  if (prof.shieldGen > 3) prof.shieldGen = 3;
+  if (prof.plating > 5) prof.plating = 5;
+  if (prof.bombs > 2) prof.bombs = 2;
+  if (prof.drones > 2) prof.drones = 2;
+  if (prof.wingmen > 2) prof.wingmen = 2;
+  prof.livBits[0] |= 1;
+  if (!liveryOwned(prof.livery)) prof.livery = 0;
   uint16_t used = 0;
-  for (int s = 0; s < VG_HP_SLOTS; s++) {
+  for (int s = 0; s < VG_PROF_SLOTS; s++) {
     uint8_t m = prof.loadout[s];
-    if (m >= MOD_COUNT || !(prof.modUnlocked & (1u << m)) || (used & (1u << m))) m = MOD_NONE;
+    if (s >= VG_HP_SLOTS || m >= MOD_COUNT || !(prof.modUnlocked & (1u << m)) || (used & (1u << m))) m = MOD_NONE;
     if (m) used |= (uint16_t)(1u << m);
     prof.loadout[s] = m;
   }
   bool any = false;
-  for (int s = 0; s < startSockets(); s++) if (prof.loadout[s]) any = true;
+  for (int s = 0; s < prof.sockets; s++) if (prof.loadout[s]) any = true;
   if (!any) prof.loadout[0] = MOD_PULSE;
 }
 
 void Game::applyLoadout() {
   sanitizeProfile();
-  ship.sockets = startSockets();
-  uint8_t lv = startLevel();
+  ship.sockets = prof.sockets;
   for (int s = 0; s < ship.sockets; s++) {
     if (!prof.loadout[s]) continue;
     Hardpoint &h = ship.hp[s];
     h = Hardpoint();
-    h.mod = prof.loadout[s]; h.level = lv; h.order = ship.mountSeq++;
+    h.mod = prof.loadout[s]; h.level = prof.startLv[h.mod] ? prof.startLv[h.mod] : 1; h.order = ship.mountSeq++;
   }
-  ship.bombs = (uint8_t)(1 + countRewards(rank(), RR_BOMB));
-  uint8_t w = countRewards(rank(), RR_WING);
-  for (int k = 0; k < w && k < VG_MAX_ALLY; k++) {
+  ship.bombs = (uint8_t)(1 + prof.bombs);
+  ship.options = (uint8_t)(prof.drones < VG_MAX_OPT ? prof.drones : VG_MAX_OPT);
+  for (int k = 0; k < prof.wingmen && k < VG_MAX_ALLY; k++) {
     Ally &a = allies[k];
     a = Ally();
     a.alive = true; a.kind = AK_WINGMAN; a.slot = ship.wingmen++;
     a.x = ship.x; a.y = ship.y + 20; a.life = 1e9f;
   }
-}
-
-void Game::unlockNote(const char *s) {
-  if (award.nUnlock < 4) {
-    strncpy(award.unlock[award.nUnlock], s, sizeof(award.unlock[0]) - 1);
-    award.unlock[award.nUnlock][sizeof(award.unlock[0]) - 1] = 0;
-    award.nUnlock++;
+  for (int m = 0; m < MOD_COUNT; m++) {
+    uint8_t t = profTierOf((uint8_t)m);
+    profDmg[m] = 1.f + 0.04f * t; profRate[m] = 1.f + 0.02f * t; profXp[m] = 1.f + 0.08f * t;
   }
-  if (scene == VG_PLAY) toast(s, TC_EPIC, 2.4f);
-  log("unlock: %s", s);
+  runFlightStart = prof.flightSec;
+  metaRng.s = 0x9E3779B9u ^ (prof.flightSec * 2654435761u) ^ ((uint32_t)prof.runs << 16) ^ prof.salvageTotal;
+  if (!metaRng.s) metaRng.s = 1;
+  flightAcc = 0; profAcc = 0;
 }
 
-void Game::checkLiveries() {
-  bool ok[LV_COUNT] = {true,
-    prof.bestSector >= 5, prof.freighters >= 5, prof.bosses >= 10, prof.bestLevel >= 25,
-    prof.sets >= 1, prof.arcDone != 0, prof.bestSector >= 20};
-  for (int l = 0; l < LV_COUNT; l++) {
-    if (!ok[l] || (prof.livUnlocked & (1u << l))) continue;
-    prof.livUnlocked |= (uint16_t)(1u << l);
-    char b[30]; snprintf(b, sizeof(b), "LIVERY: %s", VG_LIVERY_NAME[l]);
-    unlockNote(b);
+// ---------------------------------------------------------------- awards (game-over list)
+static uint8_t awardPri(uint8_t k) { return k == AW_HARDPOINT ? 3 : k == AW_HANGAR ? 2 : k == AW_LIVERY ? 1 : 0; }
+void Game::addAward(const char *s, uint8_t kind, uint8_t rarity) {
+  RunAward &a = award;
+  int at = a.n;
+  if (a.n >= 6) {   // full: bump the lowest-priority line if this one outranks it
+    int lo = -1;
+    for (int i = 0; i < 6; i++) if (awardPri(a.kind[i]) < awardPri(kind) && (lo < 0 || awardPri(a.kind[i]) < awardPri(a.kind[lo]))) lo = i;
+    a.extra++;
+    if (lo < 0) { log("award (hidden): %s", s); return; }
+    at = lo;
+  } else a.n++;
+  strncpy(a.line[at], s, sizeof(a.line[0]) - 1);
+  a.line[at][sizeof(a.line[0]) - 1] = 0;
+  a.kind[at] = kind; a.rarity[at] = rarity;
+  log("award: %s", s);
+}
+
+// ---------------------------------------------------------------- hangar drops
+enum DropType : uint8_t { DR_MOD = 0, DR_LV, DR_SHIELD, DR_PLATE, DR_BOMB, DR_WING, DR_DRONE };
+struct DropCand { uint8_t type, mod; uint8_t w; };
+
+bool Game::dropHangar() {
+  DropCand c[40];
+  int n = 0, wsum = 0;
+  uint32_t d = prof.drops;
+  bool inLoad[MOD_COUNT] = {};
+  for (int s = 0; s < prof.sockets; s++) if (prof.loadout[s] < MOD_COUNT) inLoad[prof.loadout[s]] = true;
+  for (int m = MOD_PULSE; m < MOD_COUNT && n < 38; m++) {
+    if (!prof.startLv[m]) { c[n].type = DR_MOD; c[n].mod = (uint8_t)m; c[n].w = 6; n++; continue; }
+    uint8_t next = (uint8_t)(prof.startLv[m] + 1);
+    if (next <= VG_START_LV_MAX && d >= (uint32_t)(next - 2) * 6u) { c[n].type = DR_LV; c[n].mod = (uint8_t)m; c[n].w = inLoad[m] ? 6 : 3; n++; }
+  }
+  if (prof.shieldGen < 3 && d >= 5u + 20u * prof.shieldGen) { c[n].type = DR_SHIELD; c[n].mod = 0; c[n].w = 5; n++; }
+  if (prof.plating < 5 && d >= 2u + 10u * prof.plating) { c[n].type = DR_PLATE; c[n].mod = 0; c[n].w = 4; n++; }
+  if (prof.bombs < 2 && d >= 6u + 25u * prof.bombs) { c[n].type = DR_BOMB; c[n].mod = 0; c[n].w = 3; n++; }
+  if (prof.wingmen < 2 && d >= 14u + 36u * prof.wingmen) { c[n].type = DR_WING; c[n].mod = 0; c[n].w = 5; n++; }
+  if (prof.drones < 2 && d >= 20u + 40u * prof.drones) { c[n].type = DR_DRONE; c[n].mod = 0; c[n].w = 5; n++; }
+  for (int i = 0; i < n; i++) wsum += c[i].w;
+  if (!wsum) return false;
+  int r = (int)(metaRng.f01() * wsum), k = 0;
+  while (k < n - 1 && r >= c[k].w) { r -= c[k].w; k++; }
+  char b[30];
+  const DropCand &x = c[k];
+  switch (x.type) {
+    case DR_MOD:
+      prof.startLv[x.mod] = 1; prof.modUnlocked |= (uint16_t)(1u << x.mod);
+      snprintf(b, sizeof(b), "NEW MODULE: %s", VG_MOD_NAME[x.mod]); break;
+    case DR_LV: prof.startLv[x.mod]++; snprintf(b, sizeof(b), "%s START LV %d", VG_MOD_NAME[x.mod], prof.startLv[x.mod]); break;
+    case DR_SHIELD: prof.shieldGen++; snprintf(b, sizeof(b), "SHIELD GENERATOR MK%d", prof.shieldGen); break;
+    case DR_PLATE: prof.plating++; snprintf(b, sizeof(b), "HULL PLATING MK%d", prof.plating); break;
+    case DR_BOMB: prof.bombs++; snprintf(b, sizeof(b), "BOMB RACK: %d AT LAUNCH", 1 + prof.bombs); break;
+    case DR_WING: prof.wingmen++; snprintf(b, sizeof(b), "WINGMAN BAY %d", prof.wingmen); break;
+    default: prof.drones++; snprintf(b, sizeof(b), "DRONE BAY %d", prof.drones); break;
+  }
+  prof.drops++;
+  addAward(b, AW_HANGAR);
+  return true;
+}
+
+int Game::dropLivery() {
+  static const uint8_t RW[4] = {60, 27, 10, 3};
+  int nb = skinBuiltinCount(); if (nb > VG_PROF_LIVERIES) nb = VG_PROF_LIVERIES;
+  int cnt[4] = {0, 0, 0, 0};
+  for (int i = 0; i < nb; i++) if (!liveryOwned(i)) cnt[skinGet(i).rarity & 3]++;
+  int wsum = 0;
+  for (int r = 0; r < 4; r++) if (cnt[r]) wsum += RW[r];
+  if (!wsum) return -1;
+  int r = (int)(metaRng.f01() * wsum), ra = 0;
+  for (ra = 0; ra < 4; ra++) { if (!cnt[ra]) continue; if (r < RW[ra]) break; r -= RW[ra]; }
+  if (ra > 3) ra = 3;
+  int pick = (int)(metaRng.f01() * cnt[ra]);
+  for (int i = 0; i < nb; i++) {
+    if (liveryOwned(i) || (skinGet(i).rarity & 3) != ra) continue;
+    if (pick-- == 0) {
+      prof.livBits[i >> 3] |= (uint8_t)(1u << (i & 7));
+      char b[30]; snprintf(b, sizeof(b), "LIVERY: %s", skinGet(i).name);
+      addAward(b, AW_LIVERY, (uint8_t)ra);
+      profileDirty = true;
+      return i;
+    }
+  }
+  return -1;
+}
+
+void Game::featLivery(float chance) {
+  if (scene != VG_PLAY || metaRng.f01() >= chance) return;
+  int id = dropLivery();
+  if (id < 0) return;
+  char b[30]; snprintf(b, sizeof(b), "LIVERY: %s", skinGet(id).name);
+  toast(b, TC_DROP, 2.8f);
+  sound(S_DATA, 0.55f);
+}
+
+// ---------------------------------------------------------------- in-flight: signal + proficiency
+void Game::stepMeta(float dt) {
+  flightAcc += dt;
+  while (flightAcc >= 1.f) {
+    flightAcc -= 1.f;
+    prof.flightSec++;
+    profileDirty = true;
+    if (prof.sockets < VG_HP_SLOTS && prof.flightSec >= signalSec(prof.sockets)) {
+      prof.sockets++;
+      char b[30]; snprintf(b, sizeof(b), "HARDPOINT %d ONLINE", prof.sockets);
+      toast(b, TC_DROP, 3.4f);
+      sound(S_JINGLE_AWARD, 0.6f);
+      snprintf(b, sizeof(b), "LAUNCH HARDPOINT %d", prof.sockets);
+      addAward(b, AW_HARDPOINT);
+      saveUrgent = true;
+    }
+  }
+  // time equipped: one proficiency point every 3 s for each module type aboard
+  profAcc += dt;
+  if (profAcc >= 3.f) {
+    profAcc -= 3.f;
+    uint16_t seen = 0;
+    for (int s = 0; s < slotCount(); s++) {
+      uint8_t m = ship.hp[s].mod;
+      if (!m || (seen & (1u << m))) continue;
+      seen |= (uint16_t)(1u << m);
+      gainProf(m, 1);
+    }
   }
 }
 
+void Game::gainProf(uint8_t m, uint32_t xp) {
+  if (!m || m >= MOD_COUNT) return;
+  uint8_t before = profTier(prof.prof[m]);
+  prof.prof[m] += xp;
+  uint8_t after = profTier(prof.prof[m]);
+  if (after <= before) return;
+  // takes effect at once: it's a class bonus for flying this module
+  profDmg[m] = 1.f + 0.04f * after; profRate[m] = 1.f + 0.02f * after; profXp[m] = 1.f + 0.08f * after;
+  static const char *ROMAN[11] = {"", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"};
+  char b[30]; snprintf(b, sizeof(b), "%s PROFICIENCY %s", VG_MOD_NAME[m], ROMAN[after]);
+  if (scene == VG_PLAY && (toastT <= 0 || toastCol == TC_GOOD)) toast(b, TC_DROP, 2.2f);
+  addAward(b, AW_PROF);
+  sound(S_UI_OK, 0.5f);
+}
+
+// ---------------------------------------------------------------- game over
 void Game::finishRun() {
-  uint32_t xp = ship.level * 12u + stats.sectors * 20u + stats.bosses * 60u + stats.questsWon * 8u +
-                stats.data * 15u + stats.pilots * 10u + score / 5000u;
-  award.rankXp = xp;
-  // rank rewards and liveries list first; in-run masteries (already toasted) fill what's left
-  char kept[4][30]; uint8_t nk = award.nUnlock;
-  memcpy(kept, award.unlock, sizeof(kept));
-  award.nUnlock = 0;
-  award.rankBefore = rank();
-  prof.rankXp += xp;
-  award.rankAfter = rank();
-  for (uint8_t r = (uint8_t)(award.rankBefore + 1); r <= award.rankAfter; r++) {
-    char t[24], b[30];
-    vgRankRewardText(r, t, sizeof(t));
-    snprintf(b, sizeof(b), "R%d: %s", r, t);
-    unlockNote(b);
+  uint32_t secs = prof.flightSec - runFlightStart;
+  uint32_t salvage = secs + stats.sectors * 15u + stats.bosses * 60u + stats.questsWon * 10u + stats.data * 20u +
+                     stats.pilots * 10u + ship.level * 5u;
+  award.salvage = salvage;
+  award.signalTo = signalFrac();
+  prof.salvage += salvage; prof.salvageTotal += salvage;
+  while (prof.salvage >= dropCost(prof.drops)) {
+    uint32_t cost = dropCost(prof.drops);
+    if (!dropHangar()) break;
+    prof.salvage -= cost;
   }
+  // liveries: one roll plus one per 20 minutes flown
+  int rolls = 1 + (int)(secs / 1200u);
+  for (int i = 0; i < rolls; i++) if (metaRng.f01() < 0.35f) dropLivery();
   if (score > prof.bestScore) prof.bestScore = score;
   if (stats.sectors > prof.bestSector) prof.bestSector = stats.sectors;
   if (ship.level > prof.bestLevel) prof.bestLevel = ship.level;
   prof.bosses += stats.bosses; prof.freighters += stats.freighters; prof.pilots += stats.pilots;
   prof.runs++;
-  checkLiveries();
-  for (int i = 0; i < nk && award.nUnlock < 4; i++) unlockNote(kept[i]);
+  // the summary lists the serious rewards first
+  RunAward &a = award;
+  for (int i = 0; i < a.n; i++)
+    for (int j = i + 1; j < a.n; j++)
+      if (awardPri(a.kind[j]) > awardPri(a.kind[i])) {
+        char t[30]; memcpy(t, a.line[i], 30); memcpy(a.line[i], a.line[j], 30); memcpy(a.line[j], t, 30);
+        uint8_t k = a.kind[i]; a.kind[i] = a.kind[j]; a.kind[j] = k;
+        k = a.rarity[i]; a.rarity[i] = a.rarity[j]; a.rarity[j] = k;
+      }
   sanitizeProfile();
-  profileDirty = true;
+  profileDirty = true; saveUrgent = true;
+  log("run over: %us salvage+%u (bank %u, next drop %u) drops=%u sockets=%u flight=%.2fh", (unsigned)secs, (unsigned)salvage,
+      (unsigned)prof.salvage, (unsigned)dropCost(prof.drops), prof.drops, prof.sockets, prof.flightSec / 3600.f);
 }
 
+// ---------------------------------------------------------------- hangar input
 void Game::hangarInput(const VgInput &in) {
   float tx = in.touchX, ty = in.touchY;
   bool tap = in.touchEdge;
   if (in.btnBEdge || (tap && ty >= VG_HANGAR_BTN_Y0 && tx < VG_HANGAR_BACK_X1)) {
     scene = VG_TITLE; sound(S_KICKOUT, 0.35f);
-    profileDirty = true;
+    saveUrgent = true;
     return;
   }
   if (in.btnAEdge || (tap && ty >= VG_HANGAR_BTN_Y0 && tx >= VG_HANGAR_LAUNCH_X0)) {
-    profileDirty = true;
+    saveUrgent = true;
     resetRun(); scene = VG_PLAY;
     sound(S_JINGLE_START, 0.55f);
     toast("LAUNCHING FROM HAVEN", TC_ROUTE, 2.4f);
-    log("run start (hangar) rank=%d", rank());
+    log("run start (hangar) sockets=%d drops=%d", prof.sockets, prof.drops);
     return;
   }
-  // liveries: cycle through the unlocked ones
+  // liveries: cycle through the owned ones (built-in + SD mods)
   int dirn = 0;
   if (in.btnCEdge) dirn = 1;
   if (tap && tx >= 210 && ty >= VG_HANGAR_LIV_Y0 && ty <= VG_HANGAR_LIV_Y1) dirn = tx < 263 ? -1 : 1;
   if (dirn) {
-    int l = prof.livery;
-    for (int k = 0; k < LV_COUNT; k++) {
-      l = (l + dirn + LV_COUNT) % LV_COUNT;
-      if (prof.livUnlocked & (1u << l)) break;
+    int n = skinCount(), l = prof.livery;
+    for (int k = 0; k < n; k++) {
+      l = (l + dirn + n) % n;
+      if (liveryOwned(l)) break;
     }
-    prof.livery = (uint8_t)l; profileDirty = true;
-    sound(S_STEP, 0.4f, (uint8_t)(18 + l));
+    prof.livery = (uint16_t)l; profileDirty = true;
+    sound(S_STEP, 0.4f, (uint8_t)(18 + (l & 7)));
     return;
   }
   if (tap && tx < 120 && ty < 28) { prof.fps ^= 1; profileDirty = true; return; }   // hidden: FPS readout
@@ -198,7 +321,7 @@ void Game::hangarInput(const VgInput &in) {
   if (best < 0) return;
   bool wasSel = hangarSel == best;
   hangarSel = (uint8_t)best;
-  if (best >= startSockets()) { sound(S_GATE, 0.3f); return; }
+  if (best >= prof.sockets) { sound(S_GATE, 0.3f); return; }
   if (!wasSel && prof.loadout[best]) { sound(S_STEP, 0.3f, 20); return; }
   uint16_t used = 0;
   for (int s = 0; s < VG_HP_SLOTS; s++) if (s != best && prof.loadout[s]) used |= (uint16_t)(1u << prof.loadout[s]);

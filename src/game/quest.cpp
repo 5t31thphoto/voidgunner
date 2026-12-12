@@ -233,6 +233,7 @@ void Game::questResolve(uint8_t outcome) {
     case Q_BOSS:
       if (ok) {
         stats.bosses++;
+        featLivery(0.06f);
         // the boss's heart upgrades every weapon you carry
         for (int s = 0; s < slotCount(); s++) if (ship.hp[s].mod) gainModXp(s, 3 + bossGen);
         spawnPickup(cx + 20, cy, PU_DATA);
@@ -643,7 +644,7 @@ void Game::arcAdvance() {
     if (!prof.arcDone) { prof.arcDone = 1; profileDirty = true; }
     for (int s = 0; s < slotCount(); s++) if (ship.hp[s].mod) gainModXp(s, 10);
     addWingman();
-    checkLiveries();
+    featLivery(0.5f);
     log("armada arc complete");
   } else log("armada arc -> step %d", dir.arcStep);
 }

@@ -60,6 +60,13 @@ PAL = {
 add("ship_s1", "P", (42, 113, 212, 318), h=28, pal="friendly")
 add("ship_s2", "P", (259, 115, 490, 321), h=31, pal="friendly")
 add("ship_s3", "P", (517, 75, 774, 348), h=40, pal="friendly")
+# unrecoloured hull sources for the palette-indexed livery system (tools/atlas/bake_skins.py);
+# not packed into the atlas
+add("skin_ship_s1", "P", (42, 113, 212, 318), h=28)
+add("skin_ship_s2", "P", (259, 115, 490, 321), h=31)
+add("skin_ship_s3", "P", (517, 75, 774, 348), h=40)
+add("skin_escort", "Q", ("cell", 2, 0), h=15, rot=90)
+add("skin_drone", "P", (1153, 270, 1221, 341), h=10)
 # hardpoint attachments, mounted on the hull pointing up
 add("hp_pulse",   "P", (1163, 75, 1321, 128), h=15, rot=-90)
 add("hp_rail",    "P", (981, 75, 1135, 132), h=17, rot=90)

@@ -4,6 +4,7 @@
 // halo and prismatic trims; space itself deepens the further out from Haven you get.
 #include "vg_app.h"
 #include "sprites_draw.h"
+#include "skins.h"
 #include "../engine/plat.h"
 #include <string.h>
 #include <stdio.h>
@@ -28,12 +29,18 @@ void VgApp::init() {
   gApp = this;
   synth.init(SYNTH_RATE);
   synth.chipNotes = true;
-  Settings st;
-  if (plat::loadBlob("vg_settings", &st, sizeof(st)) && st.vol <= 10 && st.hap <= 10) settings = st;
-  uint32_t h = 0;
-  if (plat::loadBlob("vg_hiscore", &h, sizeof(h))) savedHi = h;
+  // ---- load: SD card first, flash fallback (also picks up a no-card profile once a card appears)
+  SettingsFile sf;
+  if (loadRecord("settings.sav", "vg_set", &sf, sizeof(sf)) && sf.st.vol <= 10 && sf.st.hap <= 10) settings = sf.st;
+  savedHi = sf.hiScore;
   Profile p;
-  if (plat::loadBlob("vg_profile", &p, sizeof(p)) && p.magic == VG_PROFILE_MAGIC) game.prof = p;
+  if (loadRecord("profile.sav", "vg_prof", &p, sizeof(p))) game.prof = p;
+  // mod liveries: /voidgunner/skins/*.txt
+  int nMods = plat::forEachSkinFile([](const char *text, int len, void *) {
+    SkinDef d;
+    if (skinParse(text, len, d)) skinAddMod(d);
+  }, nullptr, VG_MAX_MOD_SKINS);
+  if (nMods) game.log("mod liveries: %d", nMods);
   plat::setVolume((uint8_t)(settings.vol * 25));
   hap.strength = settings.hap / 10.0f;
   synth.master = 0.85f;
@@ -64,15 +71,71 @@ void VgApp::input(const RawInput &in) {
 void VgApp::step(float dt) {
   nowMs += (uint32_t)(dt * 1000.f);
   game.step(dt);
-  if (game.hiScore > savedHi) {
-    savedHi = game.hiScore;
-    plat::saveBlob("vg_hiscore", &savedHi, sizeof(savedHi));
+  if (game.hiScore > savedHi) { savedHi = game.hiScore; setDirty = true; }
+  // Dirty-flag saving, light on writes:
+  //  * SD card: at game over and leaving the hangar, plus every 5 minutes mid-run if anything changed
+  //    (a power cut loses at most those 5 minutes)
+  //  * no card: flash only, and only at game over / leaving the hangar
+  bool urgent = game.saveUrgent, sd = plat::storageReady();
+  bool timed = sd && nowMs - lastSave >= 300000u;
+  bool wantProf = game.profileDirty && (urgent || timed);
+  bool wantSet = setDirty && (urgent || timed);
+  if (!game.profileDirty && !setDirty) game.saveUrgent = false;
+  if ((wantProf || wantSet) && jobState == 0) {
+    queueSave(wantProf, wantSet);
+    if (wantProf) game.profileDirty = false;
+    if (wantSet) setDirty = false;
+    game.saveUrgent = false;
+    lastSave = nowMs;
   }
-  // the profile is small; save it a moment after it changes (hangar taps, unlocks, run end)
-  if (game.profileDirty && nowMs - lastSave > 1500) {
-    game.profileDirty = false; lastSave = nowMs;
-    plat::saveBlob("vg_profile", &game.prof, sizeof(game.prof));
+}
+
+// ---------------------------------------------------------------- save files
+static uint32_t sum32(const uint8_t *p, size_t n) { uint32_t h = 2166136261u; for (size_t i = 0; i < n; i++) { h ^= p[i]; h *= 16777619u; } return h; }
+static void packRecord(uint8_t *out, const void *data, uint32_t size) {
+  SaveHdr h;
+  h.magic = VG_SAVE_MAGIC; h.size = size; h.sum = sum32((const uint8_t *)data, size);
+  h.version = VG_SAVE_VERSION; h.hdr = sizeof(SaveHdr);
+  memcpy(out, &h, sizeof(h));
+  memcpy(out + sizeof(h), data, size);
+}
+// validates a record and copies min(saved, current) bytes over `dst` (which holds the defaults)
+static bool unpackRecord(const uint8_t *buf, int n, void *dst, size_t cur) {
+  if (n < (int)sizeof(SaveHdr)) return false;
+  SaveHdr h; memcpy(&h, buf, sizeof(h));
+  if (h.magic != VG_SAVE_MAGIC || h.hdr < sizeof(SaveHdr) || (int)(h.hdr + h.size) > n) return false;
+  if (sum32(buf + h.hdr, h.size) != h.sum) return false;
+  memcpy(dst, buf + h.hdr, h.size < cur ? h.size : cur);
+  return true;
+}
+bool VgApp::loadRecord(const char *file, const char *key, void *dst, size_t size) {
+  static uint8_t buf[2048];
+  if (plat::storageReady()) {
+    int n = plat::fileRead(file, buf, sizeof(buf));
+    if (n > 0 && unpackRecord(buf, n, dst, size)) return true;
   }
+  int n = plat::loadBlob(key, buf, sizeof(buf));
+  return n > 0 && unpackRecord(buf, n, dst, size);
+}
+void VgApp::queueSave(bool prof, bool set) {
+  if (prof) packRecord(jobProfBuf, &game.prof, sizeof(Profile));
+  if (set) { SettingsFile f; f.st = settings; f.hiScore = savedHi; packRecord(jobSetBuf, &f, sizeof(f)); }
+  jobProf = prof; jobSet = set; jobSd = plat::storageReady();
+  __sync_synchronize();
+  jobState = 1;
+}
+void VgApp::serviceStorage() {
+  if (jobState != 1) return;
+  __sync_synchronize();
+  if (jobSd) {
+    if (jobProf) plat::fileWrite("profile.sav", jobProfBuf, sizeof(jobProfBuf));
+    if (jobSet) plat::fileWrite("settings.sav", jobSetBuf, sizeof(jobSetBuf));
+  } else {
+    if (jobProf) plat::saveBlob("vg_prof", jobProfBuf, sizeof(jobProfBuf));
+    if (jobSet) plat::saveBlob("vg_set", jobSetBuf, sizeof(jobSetBuf));
+  }
+  __sync_synchronize();
+  jobState = 0;
 }
 
 void VgApp::snapshot(GameSnap &s) { game.snapshot(s); }
@@ -81,9 +144,18 @@ void VgApp::snapshot(GameSnap &s) { game.snapshot(s); }
 static uint32_t hash32(uint32_t x) { x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16; return x; }
 static float hashf(uint32_t x) { return (hash32(x) & 0xFFFF) / 65535.f; }
 
+void VgRenderer::frameTime(float ms) {
+  loadMs += (ms - loadMs) * 0.1f;
+  if (lodHold > 0) { lodHold--; return; }
+  // ~31 ms is what the SPI bus needs per frame anyway (153 KB at 40 MHz); render past that and
+  // the frame rate drops, so the tear line crawls and lingers
+  if (loadMs > 34.f && lod < 2) { lod++; lodHold = 45; }
+  else if (loadMs < 24.f && lod > 0) { lod--; lodHold = 120; }
+}
+
 void VgRenderer::begin(const GameSnap &s, float dt) {
   t += (uint32_t)(dt * 1000.f);
-  g_livT = t * 0.001f;
+  skinFrame(s.prof.livery, t * 0.001f);
   if (dt > 0) fps += (1.f / dt - fps) * 0.1f;
   if (s.shake > 0.01f) {
     float m = s.shake * 3.f;
@@ -153,16 +225,22 @@ void VgRenderer::drawBackdrop(Surface &sf, const GameSnap &s) {
       for (int c = 0; c < 3; c++) rowc[x][c] = (neb[gy][x][c] * (16 - fy) + neb[gy2][x][c] * fy) * boost;
     if (prism) for (int x = 0; x < NEB_W; x++) { rowc[x][0] = (int)(rowc[x][0] * pr); rowc[x][1] = (int)(rowc[x][1] * pg); rowc[x][2] = (int)(rowc[x][2] * pb); }
     uint16_t *row = sf.px + (y - sf.y0) * SCR_W;
+    // the hottest loop in the game: colour once per 4 pixels (the gradient moves well under one
+    // 565 step across that), ordered dither per pixel, fixed-point steps instead of divides
+    const int th0 = BAY[(y & 1) << 1], th1 = BAY[1 | ((y & 1) << 1)];
     for (int cx = 0; cx < 20; cx++) {
-      // horizontal lerp across the 16px cell (values are x16)
-      int ar = rowc[cx][0], ag = rowc[cx][1], ab = rowc[cx][2];
-      int dr = rowc[cx + 1][0] - ar, dg = rowc[cx + 1][1] - ag, db = rowc[cx + 1][2] - ab;
-      for (int i = 0; i < 16; i++) {
-        int x = cx * 16 + i;
-        int th = BAY[(x & 1) | ((y & 1) << 1)];
-        int nr = (ar + dr * i / 16) >> 4, ng = (ag + dg * i / 16) >> 4, nb = (ab + db * i / 16) >> 4;
-        int R = (fr + nr + th) >> 2, G = (fg + ng * 2 + th) >> 2, B = (fb + nb + th) >> 2;
-        row[x] = pack565(R > 31 ? 31 : R, G > 63 ? 63 : G, B > 31 ? 31 : B);
+      int ar = rowc[cx][0] << 4, ag = rowc[cx][1] << 4, ab = rowc[cx][2] << 4;   // x256
+      int dr = (rowc[cx + 1][0] << 4) - ar, dg = (rowc[cx + 1][1] << 4) - ag, db = (rowc[cx + 1][2] << 4) - ab;
+      dr >>= 2; dg >>= 2; db >>= 2;   // per 4 pixels
+      uint16_t *px = row + cx * 16;
+      for (int i = 0; i < 4; i++) {
+        int R = fr + (ar >> 8), G = fg + (ag >> 7), B = fb + (ab >> 8);
+        int R0 = (R + th0) >> 2, G0 = (G + th0) >> 2, B0 = (B + th0) >> 2;
+        int R1 = (R + th1) >> 2, G1 = (G + th1) >> 2, B1 = (B + th1) >> 2;
+        uint16_t p0 = pack565(R0 > 31 ? 31 : R0, G0 > 63 ? 63 : G0, B0 > 31 ? 31 : B0);
+        uint16_t p1 = pack565(R1 > 31 ? 31 : R1, G1 > 63 ? 63 : G1, B1 > 31 ? 31 : B1);
+        px[0] = p0; px[1] = p1; px[2] = p0; px[3] = p1;
+        px += 4; ar += dr; ag += dg; ab += db;
       }
     }
   }
@@ -208,11 +286,11 @@ void VgRenderer::drawDeepSpace(Surface &sf, const GameSnap &s) {
       if (base + 30 < sf.y0 || base - 30 > sf.y0 + sf.h) continue;
       for (int x = 0; x < SCR_W; x += 2) {
         float y = base + sinf(x * 0.025f + t * 0.0012f + band * 2.f) * 14.f;
-        for (int k = 0; k < 8; k++) plot(sf, x, (int)y + k, c, 40 - k * 4);
+        if (lod < 2) for (int k = 0; k < 8; k++) plot(sf, x, (int)y + k, c, 40 - k * 4);
       }
     }
   }
-  if (s.depth >= 4) {   // void motes drifting up
+  if (s.depth >= 4 && lod < 2) {   // void motes drifting up
     for (int i = 0; i < 28; i++) {
       uint32_t h = hash32(i * 977u + 13);
       float x = (h % 320), spd = 8.f + (h >> 20) % 20;
@@ -590,7 +668,8 @@ void VgRenderer::drawPickups(Surface &sf, const GameSnap &s) {
 static void hardpointGlyph(Surface &sf, int mod, float x, float y, int a, int lv, uint32_t t, int scale) {
   static const int MSPR[MOD_COUNT] = {-1, SPR_HP_PULSE, SPR_HP_RAIL, SPR_HP_SCATTER, SPR_HP_HUNTER, SPR_HP_AEGIS, SPR_HP_TRACTOR, -1, -1, -1, -1};
   uint16_t acc = liveryAccent565(lv);
-  if (MSPR[mod] >= 0) { blitSpriteEx(sf, MSPR[mod], x, y, a, 0, 0, lv, scale); return; }
+  (void)lv;
+  if (MSPR[mod] >= 0) { blitSpriteEx(sf, MSPR[mod], x, y, a, 0, 0, 0, scale); return; }
   float s = (float)scale;
   switch (mod) {
     case MOD_ARC:
@@ -623,9 +702,9 @@ void VgRenderer::drawShipAt(Surface &sf, const Ship &sh, float x, float y, int l
     }
     gfx::glow(sf, x, y, 24, 22, ar * 0.12f, ag * 0.12f, ab * 0.12f);
   }
-  if (vt >= 5) {   // VOID ASCENDANT: afterimage of the hull
+  if (vt >= 5 && lod == 0) {   // VOID ASCENDANT: afterimage of the hull
     int idx = (sh.trailHead - 8 + VG_TRAIL) % VG_TRAIL;
-    blitSpriteEx(sf, SPR_SHIP_S3, sh.trailX[idx] + ox + (x - sh.x - ox), sh.trailY[idx] + oy + (y - sh.y - oy), 70, 180, acc, lv, 1);
+    blitSkin(sf, SKN_SHIP_S3, sh.trailX[idx] + ox + (x - sh.x - ox), sh.trailY[idx] + oy + (y - sh.y - oy), 70, 180, acc, 1);
   }
   for (int sd = -1; sd <= 1; sd += 2) {
     if (vt >= 1) {   // ENERGY WINGS: swept light-wings off the hull
@@ -662,16 +741,16 @@ void VgRenderer::drawShipAt(Surface &sf, const Ship &sh, float x, float y, int l
   if (pl >= 0) {
     for (int k = 0; k < nEng; k++) {
       float jitter = ((t / 50 + k) % 3) * 1.f;
-      blitSpriteEx(sf, pl, x + ENG[sh.stage][k][0], y + ENG[sh.stage][k][1] + 7 + jitter, od ? 230 : (int)(110 + 130 * meter), 0, 0, lv, 1);
+      blitSpriteEx(sf, pl, x + ENG[sh.stage][k][0], y + ENG[sh.stage][k][1] + 7 + jitter, od ? 230 : (int)(110 + 130 * meter), 0, 0, 1, 1);
     }
     if (sh.sockets > 4 || vt >= 2)
-      for (int sd = -1; sd <= 1; sd += 2) blitSpriteEx(sf, SPR_PLUME_S, x + sd * 25, y + 16 + ((t / 60) % 2), 200, 0, 0, lv, 1);
+      for (int sd = -1; sd <= 1; sd += 2) blitSpriteEx(sf, SPR_PLUME_S, x + sd * 25, y + 16 + ((t / 60) % 2), 200, 0, 0, 1, 1);
   }
   // shield bubble sits behind the hull (faint), so the ship stays the star of the show
   if (sh.shieldMax > 0 && sh.shield >= 1.f) {
     int a = (int)(35 + 60 * sh.shield / sh.shieldMax);
     if (sh.shield < sh.shieldMax && (t / 200) % 3 == 0) a -= 20;
-    blitSpriteEx(sf, SPR_SHIELD_BUB, x, y, a, 0, 0, lv, 1);
+    blitSpriteEx(sf, SPR_SHIELD_BUB, x, y, a, 0, 0, 0, 1);
   }
   // --- the hull
   int fl = 0; uint16_t tint = 0xFFFF;
@@ -680,8 +759,8 @@ void VgRenderer::drawShipAt(Surface &sf, const Ship &sh, float x, float y, int l
   else if (!showcase && hp < 0.3f && (t / 160) % 2) { fl = 70; tint = C_RED; }
   if (sh.levelFlash > 0) { fl = (int)(sh.levelFlash * 200); tint = C_GOLD; }
   if (sh.evolveFlash > 0) { fl = (int)(sh.evolveFlash * 220); tint = C_LIME; }
-  int hullSpr = sh.stage >= 2 ? SPR_SHIP_S3 : (sh.stage == 1 ? SPR_SHIP_S2 : SPR_SHIP_S1);
-  blitSpriteEx(sf, hullSpr, x, y, alpha, fl, tint, lv, 1);
+  int hullSkn = sh.stage >= 2 ? SKN_SHIP_S3 : (sh.stage == 1 ? SKN_SHIP_S2 : SKN_SHIP_S1);
+  blitSkin(sf, hullSkn, x, y, alpha, fl, tint, 1);
   // --- mounted modules (glow = level)
   static const int8_t P[3][4][2] = {{{-9, 4}, {9, 4}, {0, -11}, {0, 8}}, {{-13, 3}, {13, 3}, {0, -13}, {0, 9}}, {{-16, 1}, {16, 1}, {0, -16}, {0, 11}}};
   static const int8_t O[4][2] = {{-25, 7}, {25, 7}, {-33, -3}, {33, -3}};
@@ -725,8 +804,8 @@ void VgRenderer::drawSquadron(Surface &sf, const GameSnap &s) {
     if (!a.alive) continue;
     float x = a.x + ox, y = a.y + oy;
     if (a.kind == AK_WINGMAN) {
-      blitSpriteEx(sf, SPR_PLUME_S, x, y + 11 + ((t / 70 + k) % 2), 180, 0, 0, lv, 1);
-      blitSpriteEx(sf, SPR_ESCORT_A, x, y, 256, 0, 0, lv, 1);
+      blitSpriteEx(sf, SPR_PLUME_S, x, y + 11 + ((t / 70 + k) % 2), 180, 0, 0, 1, 1);
+      blitSkin(sf, SKN_ESCORT, x, y, 256, 0, 0, 1);
     } else blitSprite(sf, SPR_ESCORT_A, x, y);
   }
   if (!s.ship.alive) return;
@@ -735,7 +814,7 @@ void VgRenderer::drawSquadron(Surface &sf, const GameSnap &s) {
     float x = s.optX[k] + ox, y = s.optY[k] + oy;
     line(sf, px, py + 4, x, y, liveryAccent565(lv), 50, 2, (int)(t / 50));
     gfx::glow(sf, x, y, 8, 8, ar * 0.55f, ag * 0.55f, ab * 0.55f);
-    blitSpriteEx(sf, SPR_HP_AEGIS, x, y, 256, 0, 0, lv, 1);
+    blitSkin(sf, SKN_DRONE, x, y, 256, 0, 0, 1);
     float a = t * 0.01f + k;
     plot(sf, (int)(x + cosf(a) * 6), (int)(y + sinf(a) * 6), 0xFFFF);
     px = x; py = y;
@@ -781,6 +860,8 @@ void VgRenderer::drawWeapons(Surface &sf, const GameSnap &s) {
 void VgRenderer::drawVfx(Surface &sf, const GameSnap &s) {
   for (int i = 0; i < s.nVfx; i++) {
     const Vfx &v = s.vfx[i];
+    if (lod && (v.kind == VFX_SPARK || v.kind == VFX_WELD || v.kind == VFX_SALVAGE || v.kind == VFX_SMOKE) && (lod >= 2 || (i & 1))) continue;
+    if (lod >= 2 && v.kind == VFX_HIT && (i & 1)) continue;
     float a = v.life / v.maxLife, p = 1.f - a;
     float x = v.x + ox, y = v.y + oy;
     switch (v.kind) {
@@ -821,35 +902,65 @@ void VgRenderer::drawToast(Surface &sf, const GameSnap &s) {
   int w = gfx::textWidth(F_SMALL, s.toast) + 16;
   int x0 = 160 - w / 2, y0 = 16;
   uint16_t c = s.toastCol == TC_DANGER ? C_MAGENTA : (s.toastCol == TC_ROUTE ? C_CYAN : (s.toastCol == TC_EPIC ? C_GOLD : C_LIME));
+  if (s.toastCol == TC_DROP) {
+    // a blind drop: a shimmering lime -> cyan -> gold frame, double border, white text
+    float h = 70.f + 60.f * sinf(t * 0.004f);
+    c = hsv565(h, 0.7f, 1.f);
+    uint16_t c2 = hsv565(h + 90.f, 0.6f, 1.f);
+    gfx::roundRect(sf, x0 - 3, y0 - 2, w + 6, 19, 5, C_DARK, (int)(230 * a));
+    gfx::roundRectLine(sf, x0 - 3, y0 - 2, w + 6, 19, 5, c2, (int)(160 * a));
+    gfx::roundRectLine(sf, x0, y0, w, 15, 4, c, (int)(240 * a));
+    gfx::glow(sf, 160, y0 + 7, w * 0.55f, 12, 0.15f * a, 0.3f * a, 0.25f * a);
+    int sx = x0 + (int)((t / 6) % (unsigned)(w + 20)) - 10;   // a glint sweeps across
+    for (int k = 0; k < 3; k++) plot(sf, sx + k, y0 + 1, 0xFFFF, 200 - k * 60);
+    gfx::text(sf, F_SMALL, 160, y0 + 3, s.toast, 0xFFFF, 1, (int)(255 * a));
+    return;
+  }
   gfx::roundRect(sf, x0, y0, w, 15, 4, C_DARK, (int)(210 * a));
   gfx::roundRectLine(sf, x0, y0, w, 15, 4, c, (int)(210 * a));
   if (s.toastCol == TC_EPIC) gfx::glow(sf, 160, y0 + 7, w * 0.5f, 10, 0.25f * a, 0.2f * a, 0.0f);
   gfx::text(sf, F_SMALL, 160, y0 + 3, s.toast, c, 1, (int)(255 * a));
 }
 
+#ifdef VOIDGUNNER_HOST
+#include <chrono>
+double g_rprof[16];
+const char *g_rprofName[16] = {"backdrop", "deepspace", "stars", "haven", "setpiece", "quest", "pickups", "enemies",
+                               "boss", "pshots", "weapons", "squadron", "ship", "eshots", "fx", "hud"};
+static std::chrono::steady_clock::time_point s_pt;
+#define RP_BEGIN() (s_pt = std::chrono::steady_clock::now())
+#define RP(i) do { auto n_ = std::chrono::steady_clock::now(); g_rprof[i] += std::chrono::duration<double, std::micro>(n_ - s_pt).count(); s_pt = n_; } while (0)
+#else
+#define RP_BEGIN() ((void)0)
+#define RP(i) ((void)0)
+#endif
 void VgRenderer::drawPlay(Surface &sf, const GameSnap &s) {
-  drawBackdrop(sf, s);
-  drawDeepSpace(sf, s);
-  drawStars(sf, s);
-  drawHaven(sf, s);
-  drawSetPiece(sf, s);
-  drawQuest(sf, s);
-  drawPickups(sf, s);
-  drawEnemies(sf, s);
-  drawBoss(sf, s);
+  RP_BEGIN();
+  drawBackdrop(sf, s); RP(0);
+  drawDeepSpace(sf, s); RP(1);
+  drawStars(sf, s); RP(2);
+  drawHaven(sf, s); RP(3);
+  drawSetPiece(sf, s); RP(4);
+  drawQuest(sf, s); RP(5);
+  drawPickups(sf, s); RP(6);
+  drawEnemies(sf, s); RP(7);
+  drawBoss(sf, s); RP(8);
   int shotA = s.nProj > 50 ? 256 - (s.nProj - 50) * 12 / 10 : 256;
   if (shotA < 140) shotA = 140;
+  if (lod >= 2) shotA = 256;   // opaque copies are cheaper than blends
   for (int i = 0; i < s.nProj; i++) {
     const Projectile &p = s.projs[i];
     if (p.owner == PO_PLAYER) blitSprite(sf, p.spr, p.x + ox, p.y + oy, p.spr == SPR_SHOT_SCATTER ? shotA * 2 / 3 : (p.spr == SPR_SHOT_RAIL ? 256 : shotA));
   }
-  drawWeapons(sf, s);
-  drawSquadron(sf, s);
-  drawShip(sf, s);
+  RP(9);
+  drawWeapons(sf, s); RP(10);
+  drawSquadron(sf, s); RP(11);
+  drawShip(sf, s); RP(12);
   for (int i = 0; i < s.nProj; i++) {   // enemy fire above everything so it always reads
     const Projectile &p = s.projs[i];
     if (p.owner == PO_ENEMY) blitSprite(sf, p.spr, p.x + ox, p.y + oy);
   }
+  RP(13);
   // void lances: dashed magenta warning, then a white-hot beam
   for (int i = 0; i < VG_MAX_LANCE; i++) {
     const Lance &l = s.lances[i];
@@ -869,13 +980,14 @@ void VgRenderer::drawPlay(Surface &sf, const GameSnap &s) {
       }
     }
   }
-  drawVfx(sf, s);
+  drawVfx(sf, s); RP(14);
   if (s.scene == VG_PLAY) drawToast(sf, s);
   if (s.scene == VG_PLAY || s.scene == VG_PAUSE) {
     char buf[16];
     snprintf(buf, sizeof(buf), "%lu", (unsigned long)s.score);
     gfx::text(sf, F_SMALL, 5, 3, buf, C_ICE, 0, 170);
   }
+  RP(15);
 }
 
 // ---------------------------------------------------------------- title: the ship you could become
@@ -901,7 +1013,7 @@ void VgRenderer::drawTitle(Surface &sf, const GameSnap &s) {
   gfx::text(sf, F_TITLE, 160, 34, "VOIDGUNNER", C_LIME, 1);
   gfx::text(sf, F_SMALL, 160, 64, "Basalt Softworks", C_TEAL, 1);
   char buf[48];
-  snprintf(buf, sizeof(buf), "RANK %d   BEST %lu", s.rank, (unsigned long)(s.prof.bestScore > s.hiScore ? s.prof.bestScore : s.hiScore));
+  snprintf(buf, sizeof(buf), "BEST %lu", (unsigned long)(s.prof.bestScore > s.hiScore ? s.prof.bestScore : s.hiScore));
   gfx::text(sf, F_SMALL, 160, 80, buf, C_DIM, 1);
   bool blink = (t / 600) % 2;
   pill(sf, 24, 186, 124, 30, "LAUNCH", C_LIME, blink);
@@ -911,6 +1023,15 @@ void VgRenderer::drawTitle(Surface &sf, const GameSnap &s) {
 }
 
 // ---------------------------------------------------------------- hangar
+static void signalBar(Surface &sf, int x, int y, int w, float from, float to, uint32_t t) {
+  gfx::roundRectLine(sf, x, y, w, 8, 3, C_TEAL, 200);
+  int fw = (int)((w - 4) * clampf(from, 0, 1)), tw = (int)((w - 4) * clampf(to, 0, 1));
+  gfx::fillA(sf, x + 2, y + 2, fw, 4, C_TEAL, 230);
+  if (tw > fw) gfx::fillA(sf, x + 2 + fw, y + 2, tw - fw, 4, C_LIME, 240);
+  int gx = x + 2 + tw;   // the live edge breathes
+  gfx::glow(sf, (float)gx, y + 4.f, 4, 4, 0.2f, 0.5f + 0.3f * sinf(t * 0.01f), 0.2f);
+}
+
 void VgRenderer::drawHangar(Surface &sf, const GameSnap &s) {
   gfx::vgrad(sf, 0, sf.y0, SCR_W, sf.h, pack565(1, 4, 5), pack565(1, 2, 2));
   // bay floor grid in perspective
@@ -918,27 +1039,25 @@ void VgRenderer::drawHangar(Surface &sf, const GameSnap &s) {
   for (int k = -6; k <= 6; k++) line(sf, 106 + k * 6, 150, 106 + k * 26, 240, C_TEAL, 35);
   gfx::glow(sf, 106, 150, 70, 26, 0.0f, 0.2f, 0.15f);
   int lv = s.prof.livery;
-  // rank badge
   char buf[64];
-  snprintf(buf, sizeof(buf), "RANK %d", s.rank);
-  gfx::text(sf, F_UI, 8, 6, buf, C_LIME, 0);
-  gfx::roundRectLine(sf, 74, 10, 120, 8, 3, C_TEAL, 200);
-  gfx::fillA(sf, 76, 12, (int)(116 * clampf(s.rankFrac, 0, 1)), 4, C_LIME, 230);
-  char nx[30]; vgRankRewardText((uint8_t)(s.rank + 1), nx, sizeof(nx));
-  snprintf(buf, sizeof(buf), "NEXT: %s", nx);
-  gfx::text(sf, F_SMALL, 8, 24, buf, C_DIM, 0);
+  // the one visible goal: the next launch hardpoint
+  int nSock = s.prof.sockets;
+  if (nSock < VG_HP_SLOTS) {
+    gfx::text(sf, F_SMALL, 8, 6, "HARDPOINT SIGNAL", C_DIM, 0);
+    signalBar(sf, 8, 18, 186, s.signalFrac, s.signalFrac, t);
+  } else gfx::text(sf, F_SMALL, 8, 6, "ALL HARDPOINTS ONLINE", C_GOLD, 0);
   // pylons to unlocked outer sockets
   int cx = 106, cy = 124;
   for (int sd = -1; sd <= 1; sd += 2) {
-    if (s.startSockets > 4) line(sf, cx + sd * 22, cy + 14, cx + sd * 66, cy + 18, C_GREY, 220, 0, 0, 3);
-    if (s.startSockets > 6) line(sf, cx + sd * 66, cy + 18, cx + sd * 90, cy - 6, C_GREY, 200, 0, 0, 3);
+    if (nSock > 4) line(sf, cx + sd * 22, cy + 14, cx + sd * 66, cy + 18, C_GREY, 220, 0, 0, 3);
+    if (nSock > 6) line(sf, cx + sd * 66, cy + 18, cx + sd * 90, cy - 6, C_GREY, 200, 0, 0, 3);
   }
-  blitSpriteEx(sf, SPR_PLUME_L, cx, cy + 46 + ((t / 60) % 2) * 2, 200, 0, 0, lv, 2);
-  blitSpriteEx(sf, SPR_SHIP_S1, cx, cy, 256, 0, 0, lv, 3);
+  blitSpriteEx(sf, SPR_PLUME_L, cx, cy + 46 + ((t / 60) % 2) * 2, 200, 0, 0, 1, 2);
+  blitSkin(sf, SKN_SHIP_S1, cx, cy, 256, 0, 0, 3);
   // sockets
   for (int sl = 0; sl < VG_HP_SLOTS; sl++) {
     int x, y; vgHangarSocket(sl, x, y);
-    bool open = sl < s.startSockets, sel = sl == s.hangarSel;
+    bool open = sl < nSock, sel = sl == s.hangarSel;
     uint8_t m = s.prof.loadout[sl];
     if (open && m) hardpointGlyph(sf, m, (float)x, (float)y, 256, lv, t, 2);
     float pr = sel ? 12.f + sinf(t * 0.01f) : 11.f;
@@ -950,65 +1069,93 @@ void VgRenderer::drawHangar(Surface &sf, const GameSnap &s) {
     }
   }
   // livery panel
+  const SkinDef &sk = skinGet(lv);
+  uint16_t rc = skinRarityColor(sk.rarity);
   gfx::roundRect(sf, 210, VG_HANGAR_LIV_Y0, 106, VG_HANGAR_LIV_Y1 - VG_HANGAR_LIV_Y0, 5, C_DARK, 210);
-  gfx::roundRectLine(sf, 210, VG_HANGAR_LIV_Y0, 106, VG_HANGAR_LIV_Y1 - VG_HANGAR_LIV_Y0, 5, C_TEAL, 200);
+  gfx::roundRectLine(sf, 210, VG_HANGAR_LIV_Y0, 106, VG_HANGAR_LIV_Y1 - VG_HANGAR_LIV_Y0, 5, rc, 200);
+  if (sk.rarity >= RA_EPIC) gfx::glow(sf, 263, VG_HANGAR_LIV_Y0 + 22, 50, 12, 0.08f, 0.06f, 0.1f);
   gfx::text(sf, F_SMALL, 263, VG_HANGAR_LIV_Y0 + 4, "LIVERY", C_DIM, 1);
-  gfx::text(sf, F_UI, 263, VG_HANGAR_LIV_Y0 + 18, VG_LIVERY_NAME[lv], liveryAccent565(lv), 1);
-  gfx::text(sf, F_UI, 213, VG_HANGAR_LIV_Y0 + 30, "<", C_LIME, 0);
-  gfx::text(sf, F_UI, 309, VG_HANGAR_LIV_Y0 + 30, ">", C_LIME, 0);
-  int nUn = 0, nextLocked = -1;
-  for (int l = 0; l < LV_COUNT; l++) { if (s.prof.livUnlocked & (1u << l)) nUn++; else if (nextLocked < 0) nextLocked = l; }
-  snprintf(buf, sizeof(buf), "%d/%d", nUn, (int)LV_COUNT);
-  gfx::text(sf, F_SMALL, 263, VG_HANGAR_LIV_Y0 + 38, buf, C_DIM, 1);
-  if (nextLocked >= 0) {
-    gfx::text(sf, F_SMALL, 263, VG_HANGAR_LIV_Y1 + 4, VG_LIVERY_NAME[nextLocked], C_GREY, 1);
-    gfx::text(sf, F_SMALL, 263, VG_HANGAR_LIV_Y1 + 16, VG_LIVERY_REQ[nextLocked], C_DIM, 1);
-  }
+  bool big = gfx::textWidth(F_UI, sk.name) <= 84;
+  gfx::text(sf, big ? F_UI : F_SMALL, 263, VG_HANGAR_LIV_Y0 + (big ? 15 : 18), sk.name, rc, 1);
+  gfx::text(sf, F_SMALL, 263, VG_HANGAR_LIV_Y0 + 30, skinRarityName(sk.rarity), rc, 1);
+  gfx::text(sf, F_UI, 213, VG_HANGAR_LIV_Y0 + 24, "<", C_LIME, 0);
+  gfx::text(sf, F_UI, 309, VG_HANGAR_LIV_Y0 + 24, ">", C_LIME, 0);
+  int nOwn = 0, nb = skinBuiltinCount();
+  for (int l = 0; l < nb && l < VG_PROF_LIVERIES; l++) if (s.prof.livBits[l >> 3] & (1u << (l & 7))) nOwn++;
+  int nMod = skinCount() - nb;
+  if (nMod) snprintf(buf, sizeof(buf), "%d/%d  +%d CUSTOM", nOwn, nb, nMod);
+  else snprintf(buf, sizeof(buf), "%d/%d COLLECTED", nOwn, nb);
+  gfx::text(sf, F_SMALL, 263, VG_HANGAR_LIV_Y0 + 42, buf, C_DIM, 1);
   // selected socket info
   static const char *SLOT[VG_HP_SLOTS] = {"LEFT WING", "RIGHT WING", "NOSE", "CORE", "LEFT OUTRIGGER", "RIGHT OUTRIGGER", "LEFT WINGTIP", "RIGHT WINGTIP"};
   int sel = s.hangarSel;
-  gfx::text(sf, F_SMALL, 263, 118, SLOT[sel], C_DIM, 1);
-  if (sel < s.startSockets) {
+  gfx::text(sf, F_SMALL, 263, 100, SLOT[sel], C_DIM, 1);
+  if (sel < nSock) {
     uint8_t m = s.prof.loadout[sel];
-    gfx::text(sf, F_UI, 263, 130, m ? VG_MOD_NAME[m] : "EMPTY", m ? C_LIME : C_GREY, 1);
-    gfx::text(sf, F_SMALL, 263, 148, VG_MOD_DESC[m], C_DIM, 1);
-    if (m) { snprintf(buf, sizeof(buf), "START LV %d", s.startLevel); gfx::text(sf, F_SMALL, 263, 160, buf, C_TEAL, 1); }
-  } else {
-    int need = 0;
-    for (int r = 1; r < 40 && !need; r++) {
-      char tb[30]; vgRankRewardText((uint8_t)r, tb, sizeof(tb));
-      int ns = 0; if (sscanf(tb, "%d START HARDPOINTS", &ns) == 1 && ns > sel) need = r;
+    gfx::text(sf, F_UI, 263, 112, m ? VG_MOD_NAME[m] : "EMPTY", m ? C_LIME : C_GREY, 1);
+    gfx::text(sf, F_SMALL, 263, 130, VG_MOD_DESC[m], C_DIM, 1);
+    if (m) {
+      snprintf(buf, sizeof(buf), "START LV %d", s.prof.startLv[m] ? s.prof.startLv[m] : 1);
+      gfx::text(sf, F_SMALL, 263, 143, buf, C_TEAL, 1);
+      // proficiency: ten pips, the next one filling
+      uint32_t xp = s.prof.prof[m];
+      int tier = Game::profTier(xp);
+      float part = 0;
+      if (tier < 10) { uint32_t a = Game::profTierXp((uint8_t)tier), b = Game::profTierXp((uint8_t)(tier + 1)); part = (float)(xp - a) / (float)(b - a); }
+      gfx::text(sf, F_SMALL, 263, 156, "PROFICIENCY", tier ? C_CYAN : C_DIM, 1);
+      for (int k = 0; k < 10; k++) {
+        int px = 222 + k * 8, py = 168;
+        gfx::roundRectLine(sf, px, py, 6, 6, 2, C_TEAL, 180);
+        if (k < tier) gfx::fillA(sf, px + 1, py + 1, 4, 4, C_CYAN, 240);
+        else if (k == tier) gfx::fillA(sf, px + 1, py + 5 - (int)(4 * part), 4, (int)(4 * part), C_TEAL, 220);
+      }
     }
-    gfx::text(sf, F_UI, 263, 130, "LOCKED", C_GREY, 1);
-    snprintf(buf, sizeof(buf), "UNLOCKS AT RANK %d", need);
-    gfx::text(sf, F_SMALL, 263, 148, buf, C_DIM, 1);
+  } else {
+    gfx::text(sf, F_UI, 263, 112, "LOCKED", C_GREY, 1);
+    gfx::text(sf, F_SMALL, 263, 130, "KEEP FLYING", C_DIM, 1);
   }
-  snprintf(buf, sizeof(buf), "BEST %lu  SECTOR %u  LV %u  RUNS %u", (unsigned long)s.prof.bestScore, s.prof.bestSector, s.prof.bestLevel, s.prof.runs);
-  gfx::text(sf, F_SMALL, 160, 184, buf, C_DIM, 1);
+  // the bay: only what you've earned
+  int n = 0; buf[0] = 0;
+  auto add = [&](const char *lab, int v) { if (v > 0) n += snprintf(buf + n, sizeof(buf) - n, n ? "  %s %d" : "%s %d", lab, v); };
+  add("SHIELD", s.prof.shieldGen); add("ARMOR", s.prof.plating); add("DRONE", s.prof.drones);
+  add("WING", s.prof.wingmen); add("BOMB", s.prof.bombs ? 1 + s.prof.bombs : 0);
+  if (n) gfx::text(sf, F_SMALL, 160, 184, buf, C_TEAL, 1);
   pill(sf, VG_HANGAR_BACK_X0, VG_HANGAR_BTN_Y0, VG_HANGAR_BACK_X1 - VG_HANGAR_BACK_X0, 26, "BACK", C_CYAN, false);
   pill(sf, VG_HANGAR_LAUNCH_X0, VG_HANGAR_BTN_Y0, VG_HANGAR_LAUNCH_X1 - VG_HANGAR_LAUNCH_X0, 26, "LAUNCH", C_LIME, (t / 600) % 2);
-  gfx::text(sf, F_SMALL, 160, 196, "TAP A SOCKET, TAP AGAIN TO SWAP", C_TEAL, 1);
+  gfx::text(sf, F_SMALL, 160, 198, "TAP A SOCKET, TAP AGAIN TO SWAP", C_TEAL, 1);
 }
 
 void VgRenderer::drawOver(Surface &sf, const GameSnap &s) {
-  gfx::dim(sf, 0, sf.y0, SCR_W, sf.h, 150);
+  gfx::dim(sf, 0, sf.y0, SCR_W, sf.h, 190);
   char buf[72];
-  gfx::text(sf, F_TITLE, 160, 30, "HULL LOST", C_LIME, 1);
-  snprintf(buf, sizeof(buf), "%lu", (unsigned long)s.score);
-  gfx::text(sf, F_UI, 160, 64, buf, C_ICE, 1);
-  snprintf(buf, sizeof(buf), "SECTOR %u   PILOT LV %u   KILLS %lu", s.stats.sectors, s.ship.level, (unsigned long)s.stats.kills);
-  gfx::text(sf, F_SMALL, 160, 88, buf, C_DIM, 1);
-  snprintf(buf, sizeof(buf), "RANK XP +%lu", (unsigned long)s.award.rankXp);
-  gfx::text(sf, F_UI, 160, 108, buf, C_TEAL, 1);
-  gfx::roundRectLine(sf, 90, 128, 140, 8, 3, C_TEAL, 200);
-  gfx::fillA(sf, 92, 130, (int)(136 * clampf(s.rankFrac, 0, 1)), 4, C_LIME, 230);
-  snprintf(buf, sizeof(buf), "RANK %d", s.rank);
-  gfx::text(sf, F_SMALL, 160, 140, buf, C_LIME, 1);
-  for (int i = 0; i < s.award.nUnlock; i++) {
-    gfx::glow(sf, 160, 160 + i * 13, 80, 6, 0.12f, 0.1f, 0.0f);
-    gfx::text(sf, F_SMALL, 160, 154 + i * 13, s.award.unlock[i], C_GOLD, 1);
+  if (s.award.n) {   // a quiet panel so the drops read over a busy battlefield
+    int h = 6 + (s.award.n + (s.award.extra ? 1 : 0)) * 12;
+    gfx::roundRect(sf, 50, 138, 220, h, 5, C_DARK, 200);
   }
-  gfx::text(sf, F_SMALL, 160, 220, "tap or button", C_DIM, 1);
+  gfx::text(sf, F_TITLE, 160, 26, "HULL LOST", C_LIME, 1);
+  snprintf(buf, sizeof(buf), "%lu", (unsigned long)s.score);
+  gfx::text(sf, F_UI, 160, 58, buf, C_ICE, 1);
+  snprintf(buf, sizeof(buf), "SECTOR %u   PILOT LV %u   KILLS %lu", s.stats.sectors, s.ship.level, (unsigned long)s.stats.kills);
+  gfx::text(sf, F_SMALL, 160, 80, buf, C_DIM, 1);
+  snprintf(buf, sizeof(buf), "SALVAGE +%lu", (unsigned long)s.award.salvage);
+  gfx::text(sf, F_UI, 160, 96, buf, C_TEAL, 1);
+  if (s.prof.sockets < VG_HP_SLOTS || s.award.signalFrom < 1.f) {
+    signalBar(sf, 90, 116, 140, s.award.signalFrom > s.award.signalTo ? 0.f : s.award.signalFrom, s.award.signalTo, t);
+    gfx::text(sf, F_SMALL, 160, 127, "HARDPOINT SIGNAL", C_DIM, 1);
+  }
+  for (int i = 0; i < s.award.n; i++) {
+    int y = 142 + i * 12;
+    uint8_t k = s.award.kind[i];
+    uint16_t c = k == AW_HARDPOINT ? C_GOLD : k == AW_HANGAR ? C_LIME : k == AW_LIVERY ? skinRarityColor(s.award.rarity[i]) : C_CYAN;
+    if (k == AW_HARDPOINT) gfx::glow(sf, 160, y + 5, 80, 7, 0.2f, 0.16f, 0.0f);
+    else if (k == AW_HANGAR) gfx::glow(sf, 160, y + 5, 70, 6, 0.04f, 0.12f, 0.03f);
+    gfx::text(sf, F_SMALL, 160, y, s.award.line[i], c, 1);
+  }
+  if (s.award.extra) {
+    snprintf(buf, sizeof(buf), "+%u MORE", s.award.extra);
+    gfx::text(sf, F_SMALL, 160, 142 + s.award.n * 12, buf, C_DIM, 1);
+  }
+  gfx::text(sf, F_SMALL, 160, 229, "tap or button", C_DIM, 1);
 }
 
 void VgRenderer::strip(Surface &sf, const GameSnap &s) {

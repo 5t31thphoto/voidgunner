@@ -63,6 +63,9 @@
   .shots figure { margin: 0; }
   .shots img { width: 100%; height: auto; display: block; image-rendering: pixelated; border: 1px solid var(--rule); border-radius: 6px; }
   .shots figcaption { color: var(--dim); font-size: 13px; margin-top: 6px; }
+  .guide-link { display: inline-block; margin-top: 18px; font-weight: 700; text-decoration: none; color: var(--bs-accent-neon); }
+  .guide-link:hover { color: var(--bs-text-light); }
+  .links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 </style>
 </head>
 <body>
@@ -78,6 +81,7 @@
         <span style="color:var(--dim);font-size:14px;">Chrome / Edge · USB</span>
       </div>
       <p class="manual">Manual flash: <code>esptool.py --chip esp32 write_flash 0x0 firmware-merged.bin</code></p>
+      <a class="guide-link" href="guide.html">Read the Field Guide &rarr;</a>
     </header>
 
     <section>
@@ -89,7 +93,7 @@
         <figure><img src="img/screen_defend.png" alt="Defending a stranded freighter" loading="lazy"><figcaption>Defend stranded freighters until the siren ring fills.</figcaption></figure>
         <figure><img src="img/screen_warpgate.png" alt="Towing energy cores into a dead warp gate" loading="lazy"><figcaption>Tow energy cores to light a dead warp gate.</figcaption></figure>
         <figure><img src="img/screen_fork.png" alt="Two vortices offering different routes" loading="lazy"><figcaption>Pick your route: the vortex colour shows the sector behind it.</figcaption></figure>
-        <figure><img src="img/screen_hangar.png" alt="The hangar: loadout sockets, livery and rank" loading="lazy"><figcaption>Rank up between runs: unlock hardpoints, modules, liveries and a stronger launch loadout.</figcaption></figure>
+        <figure><img src="img/screen_hangar.png" alt="The hangar: loadout sockets, livery and the hardpoint signal" loading="lazy"><figcaption>Blind drops between runs: hardpoints, modules, start levels, wingmen, drones and 91 liveries.</figcaption></figure>
         <figure><img src="img/screen_salvage.png" alt="Covering a salvage drone" loading="lazy"><figcaption>Cover a salvage drone while it welds a derelict back together.</figcaption></figure>
       </div>
     </section>
@@ -101,14 +105,22 @@
         <li><strong>Auto-fire</strong> — the hull gun and every mounted module fire on their own</li>
         <li><strong>A</strong> — overdrive, when the ship's core glows white</li>
         <li><strong>B</strong> — pause (C in pause abandons the run)</li>
-        <li><strong>Title screen</strong> — LAUNCH, or HANGAR for loadout, liveries and rank</li>
+        <li><strong>Title screen</strong> — LAUNCH, or HANGAR for loadout and liveries</li>
         <li><strong>C</strong> — bomb (plum lights on the belly)</li>
       </ul>
     </section>
 
     <section>
+      <h2>Field Guide</h2>
+      <p>A second page with screenshots from the real game: what to shoot and what to grab, how weapons stack and evolve, every quest and boss, what the hangar unlocks, and how to paint your own ship.</p>
+      <div class="links">
+        <a class="bin-dl" href="guide.html">Open the Field Guide</a>
+      </div>
+    </section>
+
+    <section>
       <h2>Status</h2>
-      <p>Live: uncapped pilot levels with five ascension tiers, 8 hardpoints and option drones, ten weapon modules that level and evolve, wingmen, the Plum Armada story arc, data-card star charts, bosses that return bigger every loop, six depths of deep space, and a hangar with ranks, liveries and launch loadouts.</p>
+      <p>Live: uncapped pilot levels with five ascension tiers, 8 hardpoints and option drones, ten weapon modules that level and evolve, wingmen, the Plum Armada story arc, data-card star charts, bosses that return bigger every loop, six depths of deep space, and a hangar that drips out unlocks over months of play: launch hardpoints, start levels, module proficiency, wingmen and drones, and 91 procedural liveries (plus your own from the SD card).</p>
     </section>
 
     <footer>

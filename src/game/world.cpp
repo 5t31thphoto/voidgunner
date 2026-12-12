@@ -102,6 +102,7 @@ void Game::planSector() {
     char b[30]; snprintf(b, sizeof(b), "DEPTH %d: %s", depth + 1, DEPTH_NAME[depth]);
     toast(b, TC_EPIC, 3.0f);
     log("depth -> %d", depth);
+    if (depth >= 1) featLivery(0.08f);
   }
   const int16_t *T = dir.tags;
   uint8_t b = dir.biome;

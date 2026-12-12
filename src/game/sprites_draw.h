@@ -79,21 +79,16 @@ static inline void progressRing(Surface &sf, float cx, float cy, float r, int se
   }
 }
 
-// ---------------------------------------------------------------- liveries
-// A livery rotates the ship's teal (primary) and lime (accent) hues; whites and greys get a
-// gentle tint. Cached per frame (PRISM animates), so a ship costs a handful of conversions.
-struct LiveryDef { int16_t ph, ah; float ps, pv, as, av; int16_t greyH; float greyS, greyV; };
-static const LiveryDef LIVERIES[8] = {
-  {-1, -1, 1, 1, 1, 1, -1, 0, 1},                    // STANDARD (untouched)
-  {200, 186, 0.45f, 1.15f, 0.8f, 1.1f, 200, 0.10f, 1.05f},   // ARCTIC
-  {145, 92, 1.1f, 1.0f, 1.1f, 1.05f, -1, 0, 1},      // VERDANT
-  {222, 192, 1.1f, 1.0f, 1.0f, 1.1f, 215, 0.12f, 1.0f},     // COBALT
-  {26, 52, 1.0f, 1.05f, 1.0f, 1.1f, 35, 0.12f, 1.0f},       // SOLAR
-  {-2, 96, 0.12f, 0.5f, 1.25f, 1.1f, -2, 0, 0.55f},  // OBSIDIAN (dark hull, lime glow)
-  {44, 52, 0.8f, 1.1f, 0.6f, 1.25f, 45, 0.22f, 1.05f},      // SERAPH
-  {-3, -3, 1.1f, 1.05f, 1.1f, 1.1f, -1, 0, 1},       // PRISM (hues cycle)
-};
-static float g_livT = 0;   // seconds, for PRISM
+// ---------------------------------------------------------------- liveries (skins.h)
+// The hull, escort and drone are stored as 4-bit indexed sprites; a livery is a 16-entry
+// palette plus a procedural pattern, baked into small RGB565 buffers when the livery changes
+// (animated liveries re-bake ~12x a second). Everything else (plumes, wings, halos, drones'
+// tethers) picks up the livery's glow colour.
+#include "skins.h"
+static float g_livT = 0;   // seconds, for animated liveries
+static float g_accR = 0.53f, g_accG = 0.96f, g_accB = 0.24f;
+static uint16_t g_acc565 = 0x87E4;
+static int g_skinId = -1;
 
 static inline uint16_t hsv565(float h, float s, float v) {
   h = fmodf(h, 360.f); if (h < 0) h += 360.f;
@@ -104,54 +99,50 @@ static inline uint16_t hsv565(float h, float s, float v) {
   return rgbf(r + m, g + m, b + m);
 }
 
-static inline uint16_t liveryMap(uint16_t c, int lv) {
-  if (lv <= 0 || lv >= 8) return c;
-  static uint16_t ck[256], cv[256];
-  static uint32_t stamp[256];
-  uint32_t st = (uint32_t)lv * 7919u + (lv == 7 ? (uint32_t)(g_livT * 8.f) : 0u) + 1u;
-  uint8_t hsh = (uint8_t)((c * 2654435761u) >> 24);
-  if (stamp[hsh] == st && ck[hsh] == c) return cv[hsh];
-  int r5, g6, b5; unpack565(c, r5, g6, b5);
-  float r = r5 / 31.f, g = g6 / 63.f, b = b5 / 31.f;
-  float mx = fmaxf(r, fmaxf(g, b)), mn = fminf(r, fminf(g, b)), d = mx - mn;
-  float s = mx > 0 ? d / mx : 0, v = mx, h = 0;
-  if (d > 1e-4f) {
-    if (mx == r) h = 60.f * fmodf((g - b) / d, 6.f);
-    else if (mx == g) h = 60.f * ((b - r) / d + 2.f);
-    else h = 60.f * ((r - g) / d + 4.f);
-    if (h < 0) h += 360.f;
+#define VG_SKIN_POOL 3600   // every SKN sprite's pixels, back to back (~7 KB)
+struct SkinCache {
+  uint16_t pool[VG_SKIN_POOL];
+  uint16_t off[SKN_COUNT];
+  int id[SKN_COUNT];
+  float bakedT[SKN_COUNT];
+  SkinCache() {
+    int o = 0;
+    for (int i = 0; i < SKN_COUNT; i++) { off[i] = (uint16_t)o; o += SKIN_SPRITES[i].w * SKIN_SPRITES[i].h; id[i] = -1; bakedT[i] = -1; }
   }
-  const LiveryDef &L = LIVERIES[lv];
-  float ph = L.ph, ah = L.ah;
-  if (lv == 7) { ph = fmodf(g_livT * 50.f, 360.f); ah = ph + 150.f; }
-  uint16_t out = c;
-  if (s < 0.2f) {
-    if (L.greyH == -2) out = hsv565(h, s, v * L.greyV);
-    else if (L.greyH >= 0) out = hsv565((float)L.greyH, fmaxf(s, L.greyS * v), v * L.greyV);
-  } else if (h >= 150 && h < 220) {
-    out = L.ph == -2 ? hsv565(h, s * L.ps, v * L.pv) : hsv565(ph, s * L.ps, v * L.pv);
-  } else if (h >= 60 && h < 150) {
-    out = hsv565(ah, s * L.as, v * L.av);
+};
+static SkinCache g_skins;
+
+// once per frame: pick the livery, refresh the accent colour
+static inline void skinFrame(int id, float tSec) {
+  if (id < 0 || id >= skinCount()) id = 0;
+  g_skinId = id;
+  g_livT = tSec;
+  skinGlowRGB(skinGet(id), tSec, g_accR, g_accG, g_accB);
+  g_acc565 = rgbf(g_accR, g_accG, g_accB);
+}
+static inline const uint16_t *skinPixels(int skn) {
+  const SkinDef &d = skinGet(g_skinId);
+  float tq = d.anim ? floorf(g_livT * 12.f) / 12.f : 0.f;
+  if (g_skins.id[skn] != g_skinId || g_skins.bakedT[skn] != tq) {
+    skinBake((uint8_t)skn, d, tq, g_skins.pool + g_skins.off[skn]);
+    g_skins.id[skn] = g_skinId; g_skins.bakedT[skn] = tq;
   }
-  ck[hsh] = c; cv[hsh] = out; stamp[hsh] = st;
-  return out;
+  return g_skins.pool + g_skins.off[skn];
 }
 
-// accent colour of a livery (procedural wings, drones, halos)
-static inline void liveryAccent(int lv, float &r, float &g, float &b) {
-  static const float A[8][3] = {{0.53f, 0.96f, 0.24f}, {0.6f, 0.95f, 1.f}, {0.35f, 1.f, 0.45f}, {0.25f, 0.75f, 1.f},
-                                {1.f, 0.75f, 0.2f}, {0.55f, 1.f, 0.2f}, {1.f, 0.88f, 0.45f}, {1, 1, 1}};
-  if (lv == 7) {
-    float h = fmodf(g_livT * 50.f + 150.f, 360.f);
-    uint16_t c = hsv565(h, 0.7f, 1.f); int r5, g6, b5; unpack565(c, r5, g6, b5);
-    r = r5 / 31.f; g = g6 / 63.f; b = b5 / 31.f; return;
-  }
-  int i = (lv >= 0 && lv < 8) ? lv : 0;
-  r = A[i][0]; g = A[i][1]; b = A[i][2];
-}
-static inline uint16_t liveryAccent565(int lv) { float r, g, b; liveryAccent(lv, r, g, b); return rgbf(r, g, b); }
+// accent colour of the current livery (procedural wings, drones, halos)
+static inline void liveryAccent(int, float &r, float &g, float &b) { r = g_accR; g = g_accG; b = g_accB; }
+static inline uint16_t liveryAccent565(int) { return g_acc565; }
 
-// sprite blit with livery, flash tint and an integer scale (hangar preview)
+// recolour a bright effect sprite (plume, bubble) into the livery glow, keeping its brightness
+static inline uint16_t glowTint(uint16_t p) {
+  int r5, g6, b5; unpack565(p, r5, g6, b5);
+  float v = fmaxf(r5 / 31.f, fmaxf(g6 / 63.f, b5 / 31.f));
+  float w = v > 0.8f ? (v - 0.8f) * 3.5f : 0.f;   // the hottest core stays white
+  return rgbf(g_accR * v + (1 - g_accR) * w, g_accG * v + (1 - g_accG) * w, g_accB * v + (1 - g_accB) * w);
+}
+
+// sprite blit with optional glow tint (lv != 0), flash tint and an integer scale (hangar preview)
 static inline void blitSpriteEx(Surface &sf, int id, float cx, float cy, int a256, int flash, uint16_t tint, int lv, int scale) {
   if ((unsigned)id >= (unsigned)SPR_COUNT || a256 <= 4) return;
   const SpriteRec &r = SPRITES[id];
@@ -168,7 +159,31 @@ static inline void blitSpriteEx(Surface &sf, int id, float cx, float cy, int a25
     for (int col = c0; col < c1; col++) {
       uint16_t p = src[col / scale];
       if (!p) continue;
-      if (lv) p = liveryMap(p, lv);
+      if (lv) p = glowTint(p);
+      if (flash > 0) p = blend565(p, tint, flash);
+      dst[col] = (a256 >= 250) ? p : blend565(dst[col], p, a256);
+    }
+  }
+}
+
+// a livery-painted sprite (SKN_*): hull, escort, drone
+static inline void blitSkin(Surface &sf, int skn, float cx, float cy, int a256, int flash, uint16_t tint, int scale) {
+  if ((unsigned)skn >= (unsigned)SKN_COUNT || a256 <= 4) return;
+  const SkinSprite &r = SKIN_SPRITES[skn];
+  int W = r.w * scale, H = r.h * scale;
+  int dx = (int)floorf(cx - W * 0.5f + 0.5f), dy = (int)floorf(cy - H * 0.5f + 0.5f);
+  int r0 = sf.y0 - dy, r1 = sf.y0 + sf.h - dy;
+  if (r0 < 0) r0 = 0;
+  if (r1 > H) r1 = H;
+  if (r0 >= r1 || dx >= SCR_W || dx + W <= 0) return;
+  const uint16_t *px = skinPixels(skn);
+  int c0 = dx < 0 ? -dx : 0, c1 = (dx + W > SCR_W) ? SCR_W - dx : W;
+  for (int row = r0; row < r1; row++) {
+    const uint16_t *src = px + (row / scale) * r.w;
+    uint16_t *dst = sf.px + (dy + row - sf.y0) * SCR_W + dx;
+    for (int col = c0; col < c1; col++) {
+      uint16_t p = src[col / scale];
+      if (!p) continue;
       if (flash > 0) p = blend565(p, tint, flash);
       dst[col] = (a256 >= 250) ? p : blend565(dst[col], p, a256);
     }

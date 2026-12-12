@@ -9,6 +9,9 @@
 #include <string.h>
 #include <string>
 #include <chrono>
+#include <dirent.h>
+#include <strings.h>
+#include <sys/stat.h>
 #include "../../src/game/vg_app.h"
 #include "../../src/engine/plat.h"
 #include "../../src/engine/render.h"
@@ -23,8 +26,49 @@ bool loadImage(const char *, const uint8_t *, uint32_t, uint16_t *dst, int w, in
   if (dst) memset(dst, 0, (size_t)w * h * 2);
   return true;
 }
-bool loadBlob(const char *, void *, size_t) { return false; }
-void saveBlob(const char *, const void *, size_t) {}
+// the save folder: $VG_SD (default ./sd/voidgunner). VG_NOSD=1 simulates a missing card; then
+// "flash" blobs land in <folder>/../nvs_<key>.bin so the fallback path can be exercised too.
+static std::string sdDir() { const char *e = getenv("VG_SD"); return e ? e : "sd/voidgunner"; }
+static bool noSd() { return getenv("VG_NOSD") != nullptr; }
+int g_writes = 0;
+static int readAll(const std::string &p, void *buf, size_t cap) {
+  FILE *f = fopen(p.c_str(), "rb"); if (!f) return -1;
+  int n = (int)fread(buf, 1, cap, f); fclose(f); return n;
+}
+static bool writeAll(const std::string &p, const void *buf, size_t len) {
+  std::string t = p + ".tmp";
+  FILE *f = fopen(t.c_str(), "wb"); if (!f) return false;
+  bool ok = fwrite(buf, 1, len, f) == len; fclose(f);
+  if (!ok) { remove(t.c_str()); return false; }
+  g_writes++;
+  if (getenv("VG_LOGSAVES")) printf("SAVE %s\n", p.c_str());
+  return rename(t.c_str(), p.c_str()) == 0;
+}
+int loadBlob(const char *key, void *buf, size_t cap) { int n = readAll(sdDir() + "/../nvs_" + key + ".bin", buf, cap); return n < 0 ? 0 : n; }
+void saveBlob(const char *key, const void *buf, size_t len) { std::string c = "mkdir -p '" + sdDir() + "/..'"; if (system(c.c_str())) {} writeAll(sdDir() + "/../nvs_" + key + ".bin", buf, len); }
+bool storageReady() {
+  if (noSd()) return false;
+  std::string d = sdDir();
+  std::string cmd = "mkdir -p '" + d + "/skins'";
+  static bool made = false; if (!made) { made = true; if (system(cmd.c_str())) {} }
+  return true;
+}
+int fileRead(const char *name, void *buf, size_t cap) { return storageReady() ? readAll(sdDir() + "/" + name, buf, cap) : -1; }
+bool fileWrite(const char *name, const void *buf, size_t len) { return storageReady() && writeAll(sdDir() + "/" + name, buf, len); }
+int forEachSkinFile(void (*cb)(const char *, int, void *), void *ctx, int maxFiles) {
+  if (!storageReady()) return 0;
+  std::string d = sdDir() + "/skins";
+  DIR *dir = opendir(d.c_str()); if (!dir) return 0;
+  int n = 0; static char text[1024];
+  for (dirent *e; (e = readdir(dir)) && n < maxFiles;) {
+    size_t L = strlen(e->d_name);
+    if (L < 5 || strcasecmp(e->d_name + L - 4, ".txt")) continue;
+    int r = readAll(d + "/" + e->d_name, text, sizeof(text) - 1);
+    if (r > 0) { text[r] = 0; cb(text, r, ctx); n++; }
+  }
+  closedir(dir);
+  return n;
+}
 void setVolume(uint8_t) {}
 void setScreenFlip(bool) {}
 }  // namespace plat
@@ -166,11 +210,14 @@ int main(int argc, char **argv) {
 
   if (getenv("VG_DEMO_PROFILE")) {   // a veteran profile, for hangar screenshots
     Profile &p = app.game.prof;
-    p.rankXp = Game::rankXpAt(13) + 600; p.livUnlocked = 0x3F; p.livery = LV_SERAPH;
+    p.sockets = 6; p.drops = 31; p.flightSec = 19 * 3600; p.shieldGen = 1; p.plating = 2; p.drones = 1; p.wingmen = 1; p.bombs = 1;
+    for (int m = 1; m < MOD_COUNT; m++) { p.startLv[m] = (uint8_t)(m < 7 ? 3 + (m % 3) : 1); p.prof[m] = 900u * (uint32_t)(m % 6) * (m % 6) + 900; }
+    for (int i = 0; i < 64; i += 3) p.livBits[i >> 3] |= (uint8_t)(1u << (i & 7));
+    p.livery = getenv("VG_LIVERY") ? (uint16_t)atoi(getenv("VG_LIVERY")) : 58;
+    p.livBits[p.livery >> 3] |= (uint8_t)(1u << (p.livery & 7));
     p.bestScore = 7217910; p.bestSector = 19; p.bestLevel = 48; p.runs = 14; p.sets = 2; p.bosses = 23; p.freighters = 9; p.arcDone = 1;
     uint8_t lo[8] = {MOD_PULSE, MOD_RAIL, MOD_ARC, MOD_AEGIS, MOD_HUNTER, MOD_SCATTER, 0, 0};
     memcpy(p.loadout, lo, 8);
-    p.modUnlocked = 0x07FF;
     app.game.sanitizeProfile();
   }
   if (frames) {   // title + hangar screens
@@ -204,10 +251,30 @@ int main(int argc, char **argv) {
       static int k = 0;
       in.btnB = (k++ % 20) < 10;   // tap through to title, then start again
       bot.forkPref++;
+      static bool shotOver = false;   // one game-over summary per session, half a second in
+      static double overAt = 0;
+      if (prevScene != VG_OVER) overAt = t;
+      if (frames && !shotOver && t - overAt > 0.5) {
+        shotOver = true;
+        renderer.begin(snap, rendDt);
+        for (int y = 0; y < SCR_H; y += 40) { Surface sf; sf.px = fb + y * SCR_W; sf.y0 = y; sf.h = 40; renderer.strip(sf, snap); }
+        char path[512]; snprintf(path, sizeof(path), "%s/over.ppm", outdir); writePPM(path, fb);
+      }
     } else if (snap.scene == VG_TITLE) { in.btnA = ((int)(t * 10) % 2) == 0; }
     prevScene = snap.scene;
     app.input(in);
-    app.step(simDt);
+    {
+      auto s0 = std::chrono::steady_clock::now();
+      app.step(simDt);
+      double su = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - s0).count();
+      static double simAcc = 0, simMax = 0; static int simN = 0;
+      simAcc += su; simN++; if (su > simMax) simMax = su;
+      if (getenv("VG_PERF") && simN >= 1200) {   // every 10 s of game time
+        printf("SIM t=%.0f step_avg_us=%.1f step_max_us=%.0f proj=%d enemies=%d\n", t, simAcc / simN, simMax, snap.nProj, snap.nEnemy);
+        simAcc = 0; simMax = 0; simN = 0;
+      }
+    }
+    if (app.storagePending()) app.serviceStorage();
     acc += simDt;
     if (acc >= rendDt) {
       acc -= rendDt;
@@ -223,6 +290,7 @@ int main(int argc, char **argv) {
       }
       if (frames && frameEvery > 0 && (frame % frameEvery) == 0 && t >= framesFrom) {
         app.snapshot(snap);
+        if (getenv("VG_LOD")) renderer.lod = (uint8_t)atoi(getenv("VG_LOD"));
         renderer.begin(snap, rendDt * frameEvery);
         auto t0 = std::chrono::steady_clock::now();
         for (int y = 0; y < SCR_H; y += 40) {
@@ -241,6 +309,11 @@ int main(int argc, char **argv) {
   }
   app.snapshot(snap);
   if (snap.scene == VG_PLAY) { totalSectors += snap.stats.sectors; if (snap.score > bestScore) bestScore = snap.score; }
+  {
+    extern double g_rprof[16]; extern const char *g_rprofName[16];
+    double tot = 0; for (int i = 0; i < 16; i++) tot += g_rprof[i];
+    if (getenv("VG_PERF") && tot > 0) { printf("RENDER BREAKDOWN:"); for (int i = 0; i < 16; i++) printf(" %s=%.1f%%", g_rprofName[i], 100 * g_rprof[i] / tot); printf("\n"); }
+  }
   printf("SUMMARY t=%.0fs runs_finished=%d best=%u sectors_total=%u stage=%d hull=%.1f/%.0f frames=%d\n", seconds, runsDone,
          (unsigned)bestScore, totalSectors, snap.ship.stage + 1, snap.ship.hull, snap.ship.hullMax, written);
   free(fb);

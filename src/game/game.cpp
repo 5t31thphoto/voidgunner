@@ -62,6 +62,8 @@ void Game::resetRun() {
   applyLoadout();      // the hangar decides what's bolted on at launch (meta.cpp)
   recalcShip();
   ship.hull = ship.hullMax;
+  ship.shield = ship.shieldMax;
+  award.signalFrom = signalFrac();
   planSector();
 }
 
@@ -76,7 +78,7 @@ void Game::input(const VgInput &in) {
         resetRun(); scene = VG_PLAY;
         sound(S_JINGLE_START, 0.55f);
         toast("LAUNCHING FROM HAVEN", TC_ROUTE, 2.4f);
-        log("run start seed=%08x rank=%d", (unsigned)rng.s, rank());
+        log("run start seed=%08x sockets=%d drops=%d", (unsigned)rng.s, prof.sockets, prof.drops);
       } else if (in.btnCEdge || tapHangar) {
         scene = VG_HANGAR; hangarSel = 0;
         sound(S_UI_OK, 0.4f);
@@ -127,6 +129,7 @@ void Game::step(float dt) {
   stepLances(dt);
   stepVfx(dt);
   checkCollisions();
+  if (ship.alive) stepMeta(dt);
 
   if (!ship.alive) {
     overTimer -= dt;
@@ -135,14 +138,16 @@ void Game::step(float dt) {
       if (score > hiScore) hiScore = score;
       finishRun();
       sound(S_JINGLE_OVER, 0.65f);
-      log("game over score=%u sectors=%u level=%u kills=%u quests=%u/%u rankxp+%u", (unsigned)score, stats.sectors, ship.level,
-          (unsigned)stats.kills, stats.questsWon, stats.questsWon + stats.questsLost, (unsigned)award.rankXp);
+      log("game over score=%u sectors=%u level=%u kills=%u quests=%u/%u salvage+%u", (unsigned)score, stats.sectors, ship.level,
+          (unsigned)stats.kills, stats.questsWon, stats.questsWon + stats.questsLost, (unsigned)award.salvage);
     }
   }
 }
 
 // ================================================================ helpers
 void Game::toast(const char *msg, uint8_t col, float secs) {
+  // a fresh drop (livery / hardpoint / proficiency) holds the banner for a moment
+  if (toastCol == TC_DROP && toastT > 1.2f && col != TC_DROP && col != TC_DANGER) return;
   strncpy(toastMsg, msg, sizeof(toastMsg) - 1);
   toastMsg[sizeof(toastMsg) - 1] = 0;
   toastCol = col; toastT = secs;
@@ -301,16 +306,19 @@ void Game::recalcShip() {
   float aegis = 0;
   for (int i = 0; i < slotCount(); i++)
     if (ship.hp[i].mod == MOD_AEGIS) aegis += 1 + ship.hp[i].level / 4 + (ship.hp[i].level >= 10 ? 1 : 0);
-  ship.shieldMax = aegis > 4 ? 4 : aegis;
+  aegis = (aegis > 4 ? 4 : aegis) + prof.shieldGen;   // hangar shield generators stack on top
+  ship.shieldMax = aegis > 5 ? 5 : aegis;
   if (ship.shield > ship.shieldMax) ship.shield = ship.shieldMax;
   float oldMax = ship.hullMax;
-  ship.hullMax = 8.f + (ship.level - 1) * 0.55f;
+  ship.hullMax = 8.f + (ship.level - 1) * 0.55f + prof.plating * 1.5f;
   if (ship.hullMax > oldMax) ship.hull += ship.hullMax - oldMax;
 }
 
 void Game::gainModXp(int slot, int xp) {
   Hardpoint &h = ship.hp[slot];
   if (h.mod == MOD_NONE) return;
+  gainProf(h.mod, (uint32_t)xp);
+  xp = (int)(xp * profXp[h.mod] + 0.5f);
   h.xp = (uint16_t)(h.xp + xp);
   bool up = false;
   while (h.xp >= modXpNeed(h.level)) {
@@ -330,12 +338,6 @@ void Game::gainModXp(int slot, int xp) {
       bombFlash = 0.35f;   // a pulse, not a whiteout
       sound(S_JINGLE_AWARD, 0.6f);
       log("EVOLVE module %s -> level %d", VG_MOD_NAME[h.mod], h.level);
-    }
-    // mastery: level 6 in a run unlocks the module for the hangar loadout
-    if (h.level >= 6 && !(prof.modUnlocked & (1u << h.mod))) {
-      prof.modUnlocked |= (uint16_t)(1u << h.mod); profileDirty = true;
-      char b[30]; snprintf(b, sizeof(b), "%s MASTERED", VG_MOD_NAME[h.mod]);
-      unlockNote(b);
     }
   }
   if (up) {
@@ -400,7 +402,8 @@ void Game::gainXp(int n) {
     ship.stage = stageAt(ship.level);
     uint8_t s = socketsAt(ship.level);
     if (s > ship.sockets) ship.sockets = s;
-    ship.options = optionsAt(ship.level);
+    ship.options = optionsAt(ship.level) + prof.drones;
+    if (ship.options > VG_MAX_OPT) ship.options = VG_MAX_OPT;
     ship.vtier = vtierAt(ship.level);
     recalcShip();
     ship.hull = fminf(ship.hullMax, ship.hull + ship.hullMax * 0.25f);   // levelling patches you up
@@ -921,6 +924,7 @@ void Game::stepPickups(float dt) {
           prof.sets++;
           dir.tags[TAG_RELAY_HIDDEN]++;
           toast("STAR CHART COMPLETE", TC_EPIC, 2.8f);
+          featLivery(0.3f);
           for (int k = 0; k < 6; k++) spawnPickup(ship.x + rng.range(-40, 40), 20.f - k * 10, PU_XP, 0, 2);
           log("star chart complete (%u sets)", prof.sets);
         } else {
@@ -1143,10 +1147,7 @@ void Game::snapshot(GameSnap &s) const {
   memcpy(s.toast, toastMsg, sizeof(s.toast));
   s.toastT = toastT; s.toastCol = toastCol; s.lastStandReady = lastStand;
   s.prof = prof;
-  uint8_t r = rank();
-  s.rank = r; s.hangarSel = hangarSel;
-  s.startSockets = startSockets(); s.startLevel = startLevel();
-  uint32_t a = rankXpAt(r), b = rankXpAt((uint8_t)(r + 1));
-  s.rankFrac = b > a ? (float)(prof.rankXp - a) / (float)(b - a) : 1.f;
+  s.hangarSel = hangarSel;
+  s.signalFrac = signalFrac();
   s.award = award;
 }

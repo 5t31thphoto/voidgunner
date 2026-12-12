@@ -11,14 +11,25 @@ static float dmgMulFor(const Hardpoint &h, uint16_t pilot) {
 }
 static int idmg(float v) { int d = (int)(v + 0.5f); return d < 1 ? 1 : d; }
 
+#define VG_SHOT_BUDGET 84
 int Game::shootPlayer(uint16_t spr, float x, float y, float angDeg, float spd, int dmg, float r, float life, uint8_t flags) {
+  bool fused = false;
+  if (playerShots >= VG_SHOT_BUDGET) {
+    fuseAcc += (float)VG_SHOT_BUDGET / (float)(playerShots + 1);
+    if (fuseAcc < 1.f) { fuseBank += dmg; if (fuseBank > 20000) fuseBank = 20000; return -1; }
+    fuseAcc -= 1.f;
+    dmg += (int)fuseBank; fuseBank = 0;
+    if (dmg > 30000) dmg = 30000;
+    fused = true;
+  } else if (fuseBank) { dmg += (int)fuseBank; fuseBank = 0; if (dmg > 30000) dmg = 30000; }
   int i = allocProj(); if (i < 0) return -1;
+  playerShots++;
   Projectile &p = projs[i];
   p = Projectile();
   float a = angDeg * 0.0174533f;
   p.alive = true; p.owner = PO_PLAYER; p.spr = spr; p.flags = flags;
   p.x = p.bx = x; p.y = y; p.vx = sinf(a) * spd; p.vy = -cosf(a) * spd;
-  p.damage = (int16_t)dmg; p.r = r; p.life = life;
+  p.damage = (int16_t)dmg; p.r = fused ? r * 1.35f : r; p.life = life;
   return i;
 }
 
@@ -66,6 +77,8 @@ void Game::stepOptions(float) {
 
 void Game::fireWeapons(float dt) {
   if (!ship.alive) return;
+  playerShots = 0;
+  for (int i = 0; i < VG_MAX_PROJ; i++) if (projs[i].alive && projs[i].owner == PO_PLAYER) playerShots++;
   bool od = ship.odActive > 0;
   // hull gun: always there, grows with the pilot
   ship.baseCD -= dt;
@@ -83,21 +96,21 @@ void Game::fireWeapons(float dt) {
   for (int i = 0; i < slotCount(); i++) {
     Hardpoint &h = ship.hp[i];
     if (h.mod == MOD_NONE) continue;
-    h.fireCD -= dt * (od ? 2.f : 1.f);
+    h.fireCD -= dt * (od ? 2.f : 1.f) * profRate[h.mod];
     if (h.aux > 0) h.aux -= dt;
     if (h.fireCD <= 0) {
       float sx, sy; socketPos(i, sx, sy);
-      fireModule(h, sx, sy, TOE[i], dmgMulFor(h, ship.level), dt, false);
+      fireModule(h, sx, sy, TOE[i], dmgMulFor(h, ship.level) * profDmg[h.mod], dt, false);
     }
   }
   for (int k = 0; k < ship.options; k++) {
     Hardpoint &h = s_opt[k];
     if (h.mod == MOD_NONE) continue;
-    h.fireCD -= dt * (od ? 2.f : 1.f);
+    h.fireCD -= dt * (od ? 2.f : 1.f) * profRate[h.mod];
     if (h.aux > 0) h.aux -= dt;
     if (h.fireCD <= 0) {
       float ox, oy; optionPos(k, ox, oy);
-      fireModule(h, ox, oy, 0, dmgMulFor(h, ship.level) * 0.55f, dt, true);
+      fireModule(h, ox, oy, 0, dmgMulFor(h, ship.level) * profDmg[h.mod] * 0.55f, dt, true);
     }
   }
 }
@@ -287,7 +300,7 @@ void Game::stepOrbit(float dt) {
   if (L) {
     int best = 0;
     for (int i = 0; i < slotCount(); i++) if (ship.hp[i].mod == MOD_ORBIT && ship.hp[i].level == L) best = i;
-    float dm = dmgMulFor(ship.hp[best], ship.level);
+    float dm = dmgMulFor(ship.hp[best], ship.level) * profDmg[MOD_ORBIT];
     ship.orbitAng += dt * (3.f + L * 0.15f);
     int n = 1 + L / 3; if (n > 4) n = 4;
     int rings = L >= 5 ? 2 : 1;

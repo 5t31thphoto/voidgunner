@@ -242,29 +242,45 @@ struct GameStats {
   uint16_t questsWon = 0, questsLost = 0, sectors = 0, bosses = 0, freighters = 0, data = 0, pilots = 0;
 };
 
-enum ToastCol : uint8_t { TC_GOOD = 0, TC_DANGER, TC_ROUTE, TC_EPIC };
+enum ToastCol : uint8_t { TC_GOOD = 0, TC_DANGER, TC_ROUTE, TC_EPIC, TC_DROP };
 
 // ---------------------------------------------------------------- persistent profile (meta.cpp)
-#define VG_PROFILE_MAGIC 0x56475031u   // "VGP1"
-enum Livery : uint8_t { LV_STANDARD = 0, LV_ARCTIC, LV_VERDANT, LV_COBALT, LV_SOLAR, LV_OBSIDIAN, LV_SERAPH, LV_PRISM, LV_COUNT };
+// Saved to the SD card (/voidgunner/profile.sav) behind a small versioned header (storage.h).
+// APPEND-ONLY: add new fields at the END with defaults; never reorder, resize or remove one.
+// Old saves load into new builds (missing tail fields keep their defaults). Array sizes are fixed
+// caps, not MOD_COUNT etc., so adding modules / liveries / ships never moves anything.
+#define VG_PROF_MODS 24        // modules the save has room for
+#define VG_PROF_SLOTS 12       // hardpoints the save has room for
+#define VG_PROF_LIVERIES 256   // built-in liveries the save has room for (bits)
 
 struct Profile {
-  uint32_t magic = VG_PROFILE_MAGIC;
-  uint32_t rankXp = 0;
-  uint16_t modUnlocked = 1u << MOD_PULSE;
-  uint16_t livUnlocked = 1u << LV_STANDARD;
-  uint8_t livery = 0, shipType = 0, fps = 0, pad0 = 0;
-  uint8_t loadout[VG_HP_SLOTS];
+  uint32_t salvage = 0;              // banked toward the next hangar drop
+  uint32_t salvageTotal = 0;
+  uint16_t drops = 0;                // hangar drops received so far
+  uint16_t pad0 = 0;
+  uint32_t flightSec = 0;            // total seconds flown: the hardpoint signal
+  uint8_t sockets = 2;               // launch hardpoints (2..8)
+  uint8_t shieldGen = 0, plating = 0, bombs = 0, drones = 0, wingmen = 0;
+  uint16_t modUnlocked = 1u << MOD_PULSE;          // mirrors startLv[m] > 0
+  uint8_t startLv[VG_PROF_MODS] = {0, 1};          // 0 = locked; index = ModType (PULSE = 1)
+  uint32_t prof[VG_PROF_MODS] = {};                // proficiency XP per module
+  uint8_t livBits[VG_PROF_LIVERIES / 8] = {1};     // STANDARD owned
+  uint16_t livery = 0;                             // >= built-in count: a mod skin
+  uint8_t loadout[VG_PROF_SLOTS] = {MOD_PULSE};    // ModType per launch socket, 0 = empty
+  uint8_t shipType = 0, fps = 0;
   uint32_t bestScore = 0;
   uint16_t bestSector = 0, bestLevel = 0, bosses = 0, freighters = 0, dataCards = 0, sets = 0, runs = 0, pilots = 0;
-  uint8_t arcDone = 0, pad1[3];
+  uint8_t arcDone = 0, pad1[3] = {};
+  // ---- append new fields below this line ----
 };
 
+enum AwardKind : uint8_t { AW_HANGAR = 0, AW_HARDPOINT, AW_PROF, AW_LIVERY };
 struct RunAward {            // filled at game over for the summary screen
-  uint32_t rankXp = 0;
-  uint8_t rankBefore = 0, rankAfter = 0;
-  char unlock[4][30];
-  uint8_t nUnlock = 0;
+  uint32_t salvage = 0;
+  float signalFrom = 0, signalTo = 0;
+  uint8_t n = 0, extra = 0;          // lines shown / drops that didn't fit
+  char line[6][30];
+  uint8_t kind[6], rarity[6];
 };
 
 // ---------------------------------------------------------------- render snapshot
@@ -306,8 +322,8 @@ struct GameSnap {
   bool lastStandReady = true;
   // meta (title / hangar / game over)
   Profile prof;
-  uint8_t rank = 0, hangarSel = 0, startSockets = 2, startLevel = 1;
-  float rankFrac = 0;
+  uint8_t hangarSel = 0;
+  float signalFrac = 0;      // progress to the next launch hardpoint (the one visible goal)
   RunAward award;
 };
 
@@ -360,12 +376,13 @@ class Game {
   void gainXp(int n);
 
   // ---- meta (meta.cpp) ----
-  static uint8_t rankOf(uint32_t xp);
-  static uint32_t rankXpAt(uint8_t rank);
-  uint8_t rank() const { return rankOf(prof.rankXp); }
-  uint8_t startSockets() const;
-  uint8_t startLevel() const;
+  static uint8_t profTier(uint32_t xp);            // proficiency tier 0..10
+  static uint32_t profTierXp(uint8_t tier);
+  float signalFrac() const;                        // progress to the next launch hardpoint
+  bool liveryOwned(int id) const;
+  uint8_t profTierOf(uint8_t mod) const { return mod < VG_PROF_MODS ? profTier(prof.prof[mod]) : 0; }
   void sanitizeProfile();
+  bool saveUrgent = false;                         // VgApp writes the profile at the next safe moment
 
  private:
   // game.cpp
@@ -400,6 +417,11 @@ class Game {
   void projectileHit(Projectile &p, int enemyIdx);
   int nearestEnemy(float x, float y, float maxD, uint32_t skipMask) const;
   int shootPlayer(uint16_t spr, float x, float y, float angDeg, float spd, int dmg, float r, float life, uint8_t flags);
+  // shot fusing: past the budget, volleys fuse into fewer, heavier bolts (same total damage), so
+  // the pool never fills, enemy fire is never starved and the renderer keeps its frame rate
+  int playerShots = 0;
+  float fuseAcc = 0;
+  int32_t fuseBank = 0;
   // world.cpp
   void stepScroll(float dt);
   void beginApproach(float lockAt);
@@ -434,11 +456,19 @@ class Game {
   void hangarInput(const VgInput &in);
   void applyLoadout();
   void finishRun();
-  void unlockNote(const char *s);
-  void checkLiveries();
+  void addAward(const char *s, uint8_t kind, uint8_t rarity = 0);
+  bool dropHangar();                               // one blind hangar unlock
+  int dropLivery();                                // one blind livery, returns id or -1
+  void featLivery(float chance);                   // mid-run livery chance with a special toast
+  void stepMeta(float dt);                         // flight time, proficiency, the hardpoint signal
+  void gainProf(uint8_t mod, uint32_t xp);
+  float flightAcc = 0, profAcc = 0;
+  uint32_t runFlightStart = 0;
+  float profDmg[MOD_COUNT], profRate[MOD_COUNT], profXp[MOD_COUNT];   // proficiency boosts while equipped
 
   VgInput pin;
   Rng rng;
+  Rng metaRng;   // drops roll on their own stream so they never change how a run plays
   Projectile projs[VG_MAX_PROJ];
   Enemy enemies[VG_MAX_ENEMY];
   Pickup pickups[VG_MAX_PICKUP];
@@ -471,9 +501,6 @@ class Game {
 // ---------------------------------------------------------------- shared tables + hangar layout
 extern const char *VG_MOD_NAME[MOD_COUNT];
 extern const char *VG_MOD_DESC[MOD_COUNT];
-extern const char *VG_LIVERY_NAME[LV_COUNT];
-extern const char *VG_LIVERY_REQ[LV_COUNT];
-const char *vgRankRewardText(uint8_t rank, char *buf, int n);   // what reaching `rank` gives
 
 // hangar: ship preview at 3x, centre (106,124); sockets beyond the hull sit on pylons
 static inline void vgHangarSocket(int slot, int &x, int &y) {

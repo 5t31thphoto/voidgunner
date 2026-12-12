@@ -1,0 +1,11 @@
+# VoidGunner custom livery. Copy .txt files like this into /voidgunner/skins on the SD card.
+name = TIGER SHARK
+hull = #E8EEF4
+paint = #3A5070
+trim = #1C2A40
+glow = #7ADCFF
+pattern = tiger
+pattern_color = #101820
+pattern_on = hull, paint
+pattern_scale = 4
+anim = none
