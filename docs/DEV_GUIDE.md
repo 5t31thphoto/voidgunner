@@ -63,7 +63,7 @@ Each socket holds a module with its own **level 1–10** and then **stars** (up 
 - **A card for a module you carry** feeds that module's XP.
 - **A card for a new module** mounts in a free socket.
 - **With every socket full**, a new card is **broken down for parts**: +hull, +pilot XP, and module XP into your weakest weapon. Nothing is ever ejected or wasted.
-- **Proficiency:** every module you fly with gets better at being yours across runs (section 9). It boosts the module while equipped; it never unlocks anything.
+- **Proficiency:** every module you fly with gets better at being yours across runs (section 10). It boosts the module while equipped; it never unlocks anything.
 
 | Module | Does | Level 5 evolution | Level 10 evolution |
 | --- | --- | --- | --- |
@@ -172,7 +172,41 @@ The aim is comebacks, not attrition. In autopilot tests a good pilot dies somewh
 | --- | --- | --- |
 | ![Overload](guide_img/core_overload.png) | ![Courier](guide_img/courier_drop.png) | ![Damaged](guide_img/ship_damaged.png) |
 
-## 9. Hangar and meta progression (saved to the SD card)
+## 9. Sub-space: the endgame
+
+Sub-space is compactified space you can tunnel through: cosmic shortcuts, folded away under normal space, with deeper layers below each one. It's the prestige realm. The main game stays the power fantasy it always was; sub-space is where the game plays at a normal, medium difficulty. It's harder, never punishing, and it goes on forever.
+
+**Opening a portal.** Out in the Void Shallows (depth 5, from sector 12), every other sector brings a dormant **sub-space portal**: a dim, arc-ringed star whose lightning sputters now and then, drifting down while the scroll eases off. A glowing **anchor** (a lime star in a teal ring) rises from a low corner. Tow it into the portal (the tractor tether grabs it like any core) and the portal blazes open, breathing light and drawing motes in.
+
+![Towing the anchor](guide_img/portal_tow.png) ![The open portal](guide_img/portal_open.png)
+
+**Entering is always a choice.** The open portal hangs high on the screen for about 14 seconds. To go through, fly into it and hold there for a moment (a white ring fills); brushing past or towing the anchor in doesn't take you through. Ignore it and it seals, at no cost. Inside sub-space, a deeper portal turns up after a few sectors (3 into layer 1, 4 into layer 2, and so on).
+
+**What changes in sub-space** (normal space is untouched):
+
+| | In sub-space, layer L |
+| --- | --- |
+| Enemy toughness | × (1.6 + 0.4·L), and never easier than sector 16 + 4·L, however early you dive in |
+| Enemy damage | × (1.6 + 0.3·L) |
+| Enemy fire | fires (1.2 + 0.08·L)× as often, bullets slightly faster, up to 60 shots on screen |
+| Spawns | more of them, shorter breathers between waves |
+| Elites | +8% chance, +6% per layer |
+| Bosses | × (1.4 + 0.3·L) |
+| Supply couriers | rarer (every 50 + 8·L seconds at most) |
+| Score | × (2 + L) |
+| Salvage | a bonus of 0.5 + 0.25·L per second flown in sub-space |
+
+Your firepower still pushes toughness up a little, as in the main game, but each layer has its own floor, so diving in early doesn't make it easy.
+
+**The first time you reach a new layer** you get a special drop toast, a guaranteed livery, and a gold line on the game-over screen. Your deepest layer shows on the title screen next to your best score.
+
+**What it looks like.** Each layer is a plane of cloud under the ship, carved into wavefronts by slow ripples, with faint curtains of light drifting over it. Deeper layers swirl harder and bring in more colours: lime from layer 2, gold from layer 3, white highlights from layer 5. It stays in the game's palette and stays dark, so enemy fire always reads; enemy shots also get a dark halo in sub-space.
+
+![Sub-space layers 1, 3 and 6](guide_img/subspace_layers.png)
+
+**Under the hood.** Going through a portal clears enemy fire and merges your own shots in pairs (same total damage), and sub-space runs a leaner shot budget (56 instead of 84) to leave room for the extra enemy fire. You won't notice; the frame rate will. The backdrop is evaluated on an 8 px grid about ten times a second and blended per pixel, so it costs about what the normal backdrop does. The autopilot, which dodges poorly, lasts anywhere from 3 to 25 minutes in sub-space.
+
+## 10. Hangar and meta progression (saved to the SD card)
 
 From the title screen, tap **HANGAR** (or press C). Every run still launches from Haven at pilot level 1. What the hangar gives you is a better *start*, and it drips out slowly and blind: there is no list of what's coming.
 
@@ -212,7 +246,7 @@ That's ~95 drops to max everything, roughly 85–90 hours of flying. A "pretty l
 
 **Proficiency:** each module earns proficiency from its in-run module XP plus 1 point every 3 s it's equipped. Tier n needs `900·n²` (tier 10 = 90,000). Each tier gives that module **+4% damage, +2% fire rate, +8% module XP** whenever it's mounted. Tier-ups show as a drop toast mid-run.
 
-**Liveries:** 91 built in (36 common, 30 rare, 16 epic, 9 legendary animated), plus any custom ones on the SD card (section 11). Game over rolls 1 + 1 per 20 minutes flown at 35%. Feats roll mid-run: Armada broken 50%, star chart 30%, depth reached 8%, boss kill 6%. Each roll picks a rarity first (60 / 27 / 10 / 3, among rarities you still have locked), then a random livery from it.
+**Liveries:** 91 built in (36 common, 30 rare, 16 epic, 9 legendary animated), plus any custom ones on the SD card (section 12). Game over rolls 1 + 1 per 20 minutes flown at 35%. Feats roll mid-run: Armada broken 50%, star chart 30%, depth reached 8%, boss kill 6%. Each roll picks a rarity first (60 / 27 / 10 / 3, among rarities you still have locked), then a random livery from it.
 
 **Drop toasts:** a blind drop mid-run (livery, hardpoint, proficiency) gets its own banner: a shimmering lime-to-gold double frame with white text and a sweeping glint. It holds the banner for a moment so routine toasts can't bury it.
 
@@ -220,11 +254,11 @@ That's ~95 drops to max everything, roughly 85–90 hours of flying. A "pretty l
 
 **Game over** shows salvage earned, the hardpoint signal moving (bright segment = this run), and up to 6 unlock lines: hardpoints in gold, hangar drops in lime, liveries in their rarity colour, proficiency in cyan, then "+N MORE".
 
-## 10. Controls, toasts, tuning knobs
+## 11. Controls, toasts, tuning knobs
 
 **Controls:** drag to fly; fire is automatic. **A** overdrive · **C** bomb · **B** pause. In pause, **C** abandons the run (salvage and drops still count).
 
-**Toast colours:** lime = good, magenta = danger, cyan = route, **gold = epic** (evolutions, ascensions), **shimmering double frame = a blind drop** (livery, hardpoint, proficiency).
+**Toast colours:** lime = good, magenta = danger, cyan = route, **gold = epic** (evolutions, ascensions, portals), **shimmering double frame = a blind drop** (livery, hardpoint, proficiency, a new sub-space layer).
 
 | Knob | Where | Now |
 | --- | --- | --- |
@@ -241,18 +275,20 @@ That's ~95 drops to max everything, roughly 85–90 hours of flying. A "pretty l
 | Armada arc | `world.cpp` `planSector`, `startChunk(CK_ARC)` | step n at sector ≥ 2 + 2n |
 | Pilot pods | `world.cpp` `spawnWave` | 1.8% + 0.4%/depth per wave |
 | Hardpoint signal | `meta.cpp` `SIGNAL_H` | 3 / 7 / 11.5 / 16.5 / 22 / 28 h |
-| Hangar drops | `meta.cpp` `dropCost`, `dropHangar` | `2000 + 80·n`; pool table in section 9 |
+| Hangar drops | `meta.cpp` `dropCost`, `dropHangar` | `2000 + 80·n`; pool table in section 10 |
 | Proficiency | `meta.cpp` `profTierXp`, `gainProf` | `900·n²`; +4% dmg, +2% rate, +8% module XP per tier |
-| Livery drops | `meta.cpp` `finishRun`, `featLivery` calls | see section 9 |
+| Livery drops | `meta.cpp` `finishRun`, `featLivery` calls | see section 10 |
 | Livery collection | `skins.cpp` `BUILTIN[]` | 91 |
-| Shot budget | `weapons.cpp` `VG_SHOT_BUDGET` | 84 player shots on screen |
+| Shot budget | `weapons.cpp` `VG_SHOT_BUDGET` | 84 player shots on screen (56 in sub-space) |
+| Sub-space difficulty | `Game::subK`, used in `world.cpp` `hpScale`/`intensity`, `game.cpp` `enemyShootAt`/`enemyAI`/`spawnEnemy`, `quest.cpp` `bossStart` | see section 9 |
+| Sub-space portals | `world.cpp` `planSector` (CK_PORTAL), `quest.cpp` Q_PORTAL, `enterSubspace` | depth 5 every other sector; then every 2 sectors after a 2 + L sector gap |
 | Adaptive detail | `vg_app.cpp` `frameTime` | lean above 34 ms, rich below 24 ms |
 | SFX | `audio.cpp` VoidGunner `chipv(...)` block | chip voices |
 
 **Hearing the SFX:** `g++ -std=gnu++11 -O2 -I tools/host/stubs tools/host/sfxtest.cpp src/engine/audio.cpp -o /tmp/sfxtest && /tmp/sfxtest` writes every sound to `tools/out/sfx/*.wav` and stress-tests the synth.
 
 
-## 11. Saves and custom liveries (SD card)
+## 12. Saves and custom liveries (SD card)
 
 Everything persistent lives in **`/voidgunner`** on the SD card:
 
@@ -360,7 +396,7 @@ The hull, escort and drone are stored as 4-bit indexed sprites (1.8 KB in all). 
 
 From the source tree: `tools/host/skinsheet` renders any set of liveries to an image, `python3 tools/livery_studio/build_studio.py` rebuilds the studio after the built-ins change, and the PC harness reads the same folder (`VG_SD=path/to/voidgunner`; `VG_NOSD=1` simulates no card).
 
-## 12. Performance: keeping it smooth when the screen is full
+## 13. Performance: keeping it smooth when the screen is full
 
 **Why you see tearing.** The Core2's panel has no tear-effect line wired, so frames can't sync to the panel's refresh. Each frame goes out as six 40-row strips over SPI. A full frame is 153 KB; at 40 MHz that alone takes ~31 ms, so ~30 fps is the ceiling. While the render stays under that, the tear is a thin seam that stays fairly still. When rendering runs longer, the frame rate drops, and the seam crawls and lingers on fast-moving stuff. The fix is keeping render time under the bus time.
 

@@ -207,7 +207,7 @@ void Game::lifelines(float dt) {
       a.alive = true; a.kind = AK_COURIER;
       bool left = ship.x > 160;
       a.x = left ? -20.f : 340.f; a.y = 46; a.vx = left ? 210.f : -210.f; a.life = 3.f;
-      rescueCD = 32.f;
+      rescueCD = dir.layer ? 50.f + 8.f * dir.layer : 32.f;   // fewer bailouts in sub-space
       sound(S_FLIP_UP, 0.5f);
       if (firstTimes(20, 2)) toast("SUPPLY DROP INBOUND");
       log("supply courier");
@@ -220,6 +220,7 @@ void Game::addScore(uint32_t pts) {
   float mult = 1.f + combo * 0.05f;
   if (mult > 3.f) mult = 3.f;
   mult *= 1.f + dir.depth * 0.25f;   // further out pays more
+  if (dir.layer) mult *= 2.f + dir.layer;
   score += (uint32_t)(pts * mult);
   combo++; comboTimer = 2.0f;
 }
@@ -582,6 +583,7 @@ void Game::stepProjectiles(float dt) {
 
 int Game::enemyShootAt(float x, float y, float tx, float ty, uint16_t spr, float speed, float spreadDeg, int dmg) {
   int cap = 16 + (dir.sector < 9 ? dir.sector : 9) * 2;
+  if (dir.layer) cap = 34 + 8 * dir.layer > 60 ? 60 : 34 + 8 * dir.layer;
   if (enemyShots() >= cap) return -1;
   int i = allocProj(); if (i < 0) return -1;
   float dx = tx - x, dy = ty - y, l = sqrtf(dx * dx + dy * dy);
@@ -593,6 +595,10 @@ int Game::enemyShootAt(float x, float y, float tx, float ty, uint16_t spr, float
   }
   speed *= 1.f + (dir.sector < 12 ? dir.sector : 12) * 0.022f;
   dmg += dir.sector / 10;   // deep space hits harder (the hull grows to match)
+  if (dir.layer) {          // sub-space: hits that matter, a little faster
+    speed *= fminf(1.35f, subK(1.1f, 0.04f));
+    dmg = (int)(dmg * subK(1.6f, 0.3f) + 0.5f);
+  }
   Projectile &p = projs[i];
   p = Projectile();
   p.alive = true; p.owner = PO_ENEMY; p.spr = spr;
@@ -613,6 +619,7 @@ int Game::spawnEnemy(EnemyKind k, float x, float y, uint8_t pattern) {
   int sec = dir.sector;
   // toughness follows depth, and (gently) your firepower, so the deep never turns into a shooting gallery
   float hs = hpScale() * (1.f + playerPower() * 0.045f);
+  if (hs > 380.f) hs = 380.f;   // int16 hit points
   switch (k) {
     case EK_SCOUT: {
       static const uint16_t SP[3][2] = {{SPR_SCOUT_A, SPR_SCOUT_B}, {SPR_SCOUT_D, SPR_SCOUT_C}, {SPR_SCOUT_E, SPR_SCOUT_C}};
@@ -637,7 +644,8 @@ int Game::spawnEnemy(EnemyKind k, float x, float y, uint8_t pattern) {
   e.maxHp = e.hp;
   // elites: rarer near Haven, common out in the deep (and at intensity peaks)
   if (k <= EK_BOUNTY) {
-    float chance = dir.depth * 0.06f + (dir.iphase == IP_PEAK ? 0.08f : 0.f);
+    float chance = dir.depth * 0.06f + (dir.iphase == IP_PEAK ? 0.08f : 0.f) + (dir.layer ? 0.08f + 0.06f * dir.layer : 0.f);
+    if (chance > 0.75f) chance = 0.75f;
     if (dir.sector >= 3 && rng.f01() < chance) makeElite(i);
   }
   return i;
@@ -648,7 +656,7 @@ void Game::makeElite(int i) {
   static const uint8_t F[4] = {EL_SHIELD, EL_ARMOR, EL_SPLIT, EL_HASTE};
   e.elite = F[rng.next() % 4];
   if (dir.depth >= 3 && rng.f01() < 0.4f) e.elite |= F[rng.next() % 4];
-  e.hp = e.maxHp = (int16_t)(e.hp * 1.6f + 2);
+  e.hp = e.maxHp = (int16_t)fminf(e.hp * 1.6f + 2, 30000.f);
   if (e.elite & EL_SHIELD) e.shield = e.shieldMax = (int16_t)(e.maxHp * 0.6f + 2);
   if (e.elite & EL_HASTE) { e.vx *= 1.5f; e.vy *= 1.4f; }
 }
@@ -672,7 +680,7 @@ void Game::enemyAI(int i, float dt) {
   bool raid = e.huntsTarget && worldTarget(tx, ty) && (((int)(e.t * 0.7f) + i) % 3 != 0);
   if (!raid) { tx = px; ty = py; }
   bool onScreen = e.y > 4 && e.y < 210;
-  float aggr = 1.f + (dir.sector < 10 ? dir.sector : 10) * 0.06f + dir.tags[TAG_PLUM_HOSTILITY] * 0.02f;
+  float aggr = (1.f + (dir.sector < 10 ? dir.sector : 10) * 0.06f + dir.tags[TAG_PLUM_HOSTILITY] * 0.02f) * fminf(1.8f, subK(1.2f, 0.08f));
   if (e.elite & EL_HASTE) aggr *= 1.35f;
   e.fireCD -= dt * aggr;
   if (e.courier) {   // the Armada courier runs, it doesn't fight
@@ -1141,6 +1149,7 @@ void Game::snapshot(GameSnap &s) const {
   s.nParts = nParts; s.bossCoreOpen = bossCoreOpen; s.bossEnraged = bossEnraged; s.bossGen = bossGen; s.bossRing = bossRing;
   s.scroll = scroll;
   s.biome = dir.biome; s.nextBiome = dir.pendingBiome; s.depth = dir.depth; s.sector = dir.sector;
+  s.layer = dir.layer; s.layerSector = dir.layerSector;
   memcpy(s.tags, dir.tags, sizeof(dir.tags));
   s.stats = stats;
   s.shake = shake; s.bombFlash = bombFlash;

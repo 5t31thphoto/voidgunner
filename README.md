@@ -31,7 +31,7 @@ The title screen has **LAUNCH** and **HANGAR**. Unlocks drip out blind, over man
 - **Proficiency**: modules you fly get permanent boosts while equipped (tiers 1 to 10)
 - **Liveries**: 91 procedural skins (indexed palettes plus patterns, some animated), plus your own `.txt` skins from the SD card
 
-Saves go to the SD card under `/voidgunner` (`profile.sav`, `settings.sav`, `skins/`). Without a card the game falls back to flash and writes only at game over. Details: the Field Guide (`website/guide.html`) sections 9, 11 and 12.
+Saves go to the SD card under `/voidgunner` (`profile.sav`, `settings.sav`, `skins/`). Without a card the game falls back to flash and writes only at game over. Details: the Field Guide (`website/guide.html`) sections 10, 12 and 13.
 
 ## Colour language
 
@@ -55,6 +55,7 @@ Lime and teal are **yours** (ship, shots, allies, pickups, quest objects). Plum 
   - *Fork:* two vortices split by a rock spine. The glow colour signposts the biome behind each one.
   - Every quest is **fail-forward**: a failure resolves and shifts the world tags instead of ending the run.
 - **The Plum Armada**: a 4-step story arc woven through each run (courier, signal, defector, flagship). **Data cards** complete star charts (every 5, counted across runs).
+- **Sub-space** (`quest.cpp` Q_PORTAL, `enterSubspace`; backdrop `vg_app.cpp` `drawSubspace`): the endgame. From depth 5, tow an anchor into a dormant portal, then choose to fly in. Endless deeper layers at medium difficulty with their own toughness floors, more score and bonus salvage. Normal space is untouched.
 - **Bosses come back bigger** each loop: satellites, a gapped shield ring, a spike crown, enrage.
 - **Bosses with structural clamps.** The Mantis Leviathan has 6 gun arms; with high Bio Mutation the arms regrow. The Plum Citadel has 4 turret pods, and launches interceptors at high Plum Hostility. The core stays shielded until enough clamps fall. HP scales to your loadout, so absurd firepower still gets a fight.
 - **Hitboxes.** A 3.5 px cockpit core takes damage. A 13 px hull radius handles pickups, tethers and triggers.
@@ -90,6 +91,8 @@ tools/host/vghost - 600 3                 # 10 min of autopilot play, prints the
 tools/host/vghost /tmp/out 120 3 15       # also dump a PPM frame every 15th render frame
 VG_FRAMES_FROM=200 tools/host/vghost /tmp/out 240 5 6   # frames only from t=200 s
 VG_NODODGE=1 tools/host/vghost - 1800 7 15 2            # clumsy pilot: exercises death + restart
+VG_PORTAL=0 tools/host/vghost - 2400 6                  # ignore sub-space portals (the bot takes them otherwise)
+VG_LAYER=3 VG_LAYER_AT=800 tools/host/vghost /tmp/out 900 3   # drop into sub-space layer 3 at 800 s
 ```
 
 The bot plays the quests (cued relays, next gate, towing, forks, the warp shortcut), dodges, and uses overdrive and bombs. The log shows every scroll state, chunk, quest outcome, tag change, mount/eject and evolution.

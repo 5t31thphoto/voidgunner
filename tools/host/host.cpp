@@ -140,6 +140,14 @@ struct Bot {
           }
           break;
         }
+        case Q_PORTAL: {   // VG_PORTAL=0: ignore sub-space portals; otherwise tow the anchor in
+          if (getenv("VG_PORTAL") && atoi(getenv("VG_PORTAL")) == 0) break;
+          if (q.n > 1 && q.nodes[1].state != QS_DONE) {
+            if (sh.towing == 1) { tx = q.nodes[0].x; ty = q.nodes[0].y + 4; }
+            else { tx = q.nodes[1].x; ty = q.nodes[1].y - 10; }
+          }
+          break;
+        }
         case Q_FORK: {
           const QNode &v = q.nodes[forkPref % 2];
           if (v.y > 40) { tx = v.x; ty = v.y; }
@@ -149,6 +157,9 @@ struct Bot {
       }
     }
     if (q.active && q.kind == Q_JUMPSTART && q.result == OUT_SUCCESS && ((int)t % 2)) { tx = q.nodes[0].x; ty = q.nodes[0].y; }
+    if (q.active && q.kind == Q_PORTAL && q.result == OUT_SUCCESS && !(getenv("VG_PORTAL") && atoi(getenv("VG_PORTAL")) == 0)) {
+      tx = q.nodes[0].x; ty = q.aux ? q.nodes[0].y : q.nodes[0].y + 70;   // back off first, then fly in
+    }
     // dodge: push away from bullets heading for the core
     float px = 0, py = 0;
     for (int i = 0; i < s.nProj && !noDodge; i++) {
@@ -240,6 +251,9 @@ int main(int argc, char **argv) {
     g_simMs = t * 1000.0;
     app.snapshot(snap);
     RawInput in;
+    if (snap.scene == VG_PLAY && getenv("VG_LAYER") && app.game.dir.layer == 0 && t >= (getenv("VG_LAYER_AT") ? atof(getenv("VG_LAYER_AT")) : 0)) {   // drop into sub-space (tests, shots)
+      app.game.dir.layer = (uint8_t)atoi(getenv("VG_LAYER")); app.game.dir.layerSector = app.game.dir.sector;
+    }
     if (snap.scene == VG_PLAY) bot.decide(snap, in, t);
     else if (snap.scene == VG_OVER) {
       if (prevScene != VG_OVER) {
@@ -291,7 +305,7 @@ int main(int argc, char **argv) {
       if (frames && frameEvery > 0 && (frame % frameEvery) == 0 && t >= framesFrom) {
         app.snapshot(snap);
         if (getenv("VG_LOD")) renderer.lod = (uint8_t)atoi(getenv("VG_LOD"));
-        renderer.begin(snap, rendDt * frameEvery);
+              renderer.begin(snap, rendDt * frameEvery);
         auto t0 = std::chrono::steady_clock::now();
         for (int y = 0; y < SCR_H; y += 40) {
           Surface sf; sf.px = fb + y * SCR_W; sf.y0 = y; sf.h = 40;

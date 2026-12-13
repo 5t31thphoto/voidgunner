@@ -50,7 +50,7 @@
     <a class="back" href="index.html">Install the game</a>
   </div></div>
   <div class="wrap">
-    <nav class="toc" aria-label="Sections"><a href="#1-the-shape-of-a-run">The shape of a run</a><a href="#2-friend-or-foe-the-colour-rule">Friend or foe: the colour rule</a><a href="#3-pilot-level-the-long-spine">Pilot level: the long spine</a><a href="#4-modules-stack-evolve-never-throw-away">Modules: stack, evolve, never throw away</a><a href="#5-quests-the-armada-arc-collections">Quests, the Armada arc, collections</a><a href="#6-bosses-that-come-back-bigger">Bosses that come back bigger</a><a href="#7-depth-space-gets-deeper-the-threats-get-real">Depth: space gets deeper, the threats get real</a><a href="#8-lifelines-and-comebacks">Lifelines and comebacks</a><a href="#9-hangar-and-meta-progression-saved-to-the-sd-card">Hangar and meta progression (saved to the SD card)</a><a href="#10-controls-toasts-tuning-knobs">Controls, toasts, tuning knobs</a><a href="#11-saves-and-custom-liveries-sd-card">Saves and custom liveries (SD card)</a><a href="#12-performance-keeping-it-smooth-when-the-screen-is-full">Performance: keeping it smooth when the screen is full</a></nav>
+    <nav class="toc" aria-label="Sections"><a href="#1-the-shape-of-a-run">The shape of a run</a><a href="#2-friend-or-foe-the-colour-rule">Friend or foe: the colour rule</a><a href="#3-pilot-level-the-long-spine">Pilot level: the long spine</a><a href="#4-modules-stack-evolve-never-throw-away">Modules: stack, evolve, never throw away</a><a href="#5-quests-the-armada-arc-collections">Quests, the Armada arc, collections</a><a href="#6-bosses-that-come-back-bigger">Bosses that come back bigger</a><a href="#7-depth-space-gets-deeper-the-threats-get-real">Depth: space gets deeper, the threats get real</a><a href="#8-lifelines-and-comebacks">Lifelines and comebacks</a><a href="#9-sub-space-the-endgame">Sub-space: the endgame</a><a href="#10-hangar-and-meta-progression-saved-to-the-sd-card">Hangar and meta progression (saved to the SD card)</a><a href="#11-controls-toasts-tuning-knobs">Controls, toasts, tuning knobs</a><a href="#12-saves-and-custom-liveries-sd-card">Saves and custom liveries (SD card)</a><a href="#13-performance-keeping-it-smooth-when-the-screen-is-full">Performance: keeping it smooth when the screen is full</a></nav>
     <h1 id="voidgunner-field-guide">VoidGunner Field Guide</h1>
 <p>How the game works under the hood: what to shoot, what to grab, how your ship grows, what the hangar gives you, and how to make your own liveries. Every screenshot is from the real game.</p>
 <p><img alt="Title" loading="lazy" width="640" height="480" src="img/guide/title.png" /></p>
@@ -172,7 +172,7 @@
 <li><strong>A card for a module you carry</strong> feeds that module's XP.</li>
 <li><strong>A card for a new module</strong> mounts in a free socket.</li>
 <li><strong>With every socket full</strong>, a new card is <strong>broken down for parts</strong>: +hull, +pilot XP, and module XP into your weakest weapon. Nothing is ever ejected or wasted.</li>
-<li><strong>Proficiency:</strong> every module you fly with gets better at being yours across runs (section 9). It boosts the module while equipped; it never unlocks anything.</li>
+<li><strong>Proficiency:</strong> every module you fly with gets better at being yours across runs (section 10). It boosts the module while equipped; it never unlocks anything.</li>
 </ul>
 <div class="tbl"><table>
 <thead>
@@ -492,7 +492,64 @@
 </tr>
 </tbody>
 </table></div>
-<h2 id="9-hangar-and-meta-progression-saved-to-the-sd-card">9. Hangar and meta progression (saved to the SD card)</h2>
+<h2 id="9-sub-space-the-endgame">9. Sub-space: the endgame</h2>
+<p>Sub-space is compactified space you can tunnel through: cosmic shortcuts, folded away under normal space, with deeper layers below each one. It's the prestige realm. The main game stays the power fantasy it always was; sub-space is where the game plays at a normal, medium difficulty. It's harder, never punishing, and it goes on forever.</p>
+<p><strong>Opening a portal.</strong> Out in the Void Shallows (depth 5, from sector 12), every other sector brings a dormant <strong>sub-space portal</strong>: a dim, arc-ringed star whose lightning sputters now and then, drifting down while the scroll eases off. A glowing <strong>anchor</strong> (a lime star in a teal ring) rises from a low corner. Tow it into the portal (the tractor tether grabs it like any core) and the portal blazes open, breathing light and drawing motes in.</p>
+<p><img alt="Towing the anchor" loading="lazy" width="640" height="480" src="img/guide/portal_tow.png" /> <img alt="The open portal" loading="lazy" width="640" height="480" src="img/guide/portal_open.png" /></p>
+<p><strong>Entering is always a choice.</strong> The open portal hangs high on the screen for about 14 seconds. To go through, fly into it and hold there for a moment (a white ring fills); brushing past or towing the anchor in doesn't take you through. Ignore it and it seals, at no cost. Inside sub-space, a deeper portal turns up after a few sectors (3 into layer 1, 4 into layer 2, and so on).</p>
+<p><strong>What changes in sub-space</strong> (normal space is untouched):</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th></th>
+<th>In sub-space, layer L</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Enemy toughness</td>
+<td>× (1.6 + 0.4·L), and never easier than sector 16 + 4·L, however early you dive in</td>
+</tr>
+<tr>
+<td>Enemy damage</td>
+<td>× (1.6 + 0.3·L)</td>
+</tr>
+<tr>
+<td>Enemy fire</td>
+<td>fires (1.2 + 0.08·L)× as often, bullets slightly faster, up to 60 shots on screen</td>
+</tr>
+<tr>
+<td>Spawns</td>
+<td>more of them, shorter breathers between waves</td>
+</tr>
+<tr>
+<td>Elites</td>
+<td>+8% chance, +6% per layer</td>
+</tr>
+<tr>
+<td>Bosses</td>
+<td>× (1.4 + 0.3·L)</td>
+</tr>
+<tr>
+<td>Supply couriers</td>
+<td>rarer (every 50 + 8·L seconds at most)</td>
+</tr>
+<tr>
+<td>Score</td>
+<td>× (2 + L)</td>
+</tr>
+<tr>
+<td>Salvage</td>
+<td>a bonus of 0.5 + 0.25·L per second flown in sub-space</td>
+</tr>
+</tbody>
+</table></div>
+<p>Your firepower still pushes toughness up a little, as in the main game, but each layer has its own floor, so diving in early doesn't make it easy.</p>
+<p><strong>The first time you reach a new layer</strong> you get a special drop toast, a guaranteed livery, and a gold line on the game-over screen. Your deepest layer shows on the title screen next to your best score.</p>
+<p><strong>What it looks like.</strong> Each layer is a plane of cloud under the ship, carved into wavefronts by slow ripples, with faint curtains of light drifting over it. Deeper layers swirl harder and bring in more colours: lime from layer 2, gold from layer 3, white highlights from layer 5. It stays in the game's palette and stays dark, so enemy fire always reads; enemy shots also get a dark halo in sub-space.</p>
+<p><img alt="Sub-space layers 1, 3 and 6" loading="lazy" width="1944" height="480" src="img/guide/subspace_layers.png" /></p>
+<p><strong>Under the hood.</strong> Going through a portal clears enemy fire and merges your own shots in pairs (same total damage), and sub-space runs a leaner shot budget (56 instead of 84) to leave room for the extra enemy fire. You won't notice; the frame rate will. The backdrop is evaluated on an 8 px grid about ten times a second and blended per pixel, so it costs about what the normal backdrop does. The autopilot, which dodges poorly, lasts anywhere from 3 to 25 minutes in sub-space.</p>
+<h2 id="10-hangar-and-meta-progression-saved-to-the-sd-card">10. Hangar and meta progression (saved to the SD card)</h2>
 <p>From the title screen, tap <strong>HANGAR</strong> (or press C). Every run still launches from Haven at pilot level 1. What the hangar gives you is a better <em>start</em>, and it drips out slowly and blind: there is no list of what's coming.</p>
 <p><img alt="Hangar" loading="lazy" width="640" height="480" src="img/guide/hangar.png" /></p>
 <ul>
@@ -593,13 +650,13 @@
 </table></div>
 <p>That's ~95 drops to max everything, roughly 85–90 hours of flying. A "pretty loaded" ship (5 hardpoints, weapons at START LV 3–5, a shield generator or two, a wingman or drone) lands around 11–13 hours.</p>
 <p><strong>Proficiency:</strong> each module earns proficiency from its in-run module XP plus 1 point every 3 s it's equipped. Tier n needs <code>900·n²</code> (tier 10 = 90,000). Each tier gives that module <strong>+4% damage, +2% fire rate, +8% module XP</strong> whenever it's mounted. Tier-ups show as a drop toast mid-run.</p>
-<p><strong>Liveries:</strong> 91 built in (36 common, 30 rare, 16 epic, 9 legendary animated), plus any custom ones on the SD card (section 11). Game over rolls 1 + 1 per 20 minutes flown at 35%. Feats roll mid-run: Armada broken 50%, star chart 30%, depth reached 8%, boss kill 6%. Each roll picks a rarity first (60 / 27 / 10 / 3, among rarities you still have locked), then a random livery from it.</p>
+<p><strong>Liveries:</strong> 91 built in (36 common, 30 rare, 16 epic, 9 legendary animated), plus any custom ones on the SD card (section 12). Game over rolls 1 + 1 per 20 minutes flown at 35%. Feats roll mid-run: Armada broken 50%, star chart 30%, depth reached 8%, boss kill 6%. Each roll picks a rarity first (60 / 27 / 10 / 3, among rarities you still have locked), then a random livery from it.</p>
 <p><strong>Drop toasts:</strong> a blind drop mid-run (livery, hardpoint, proficiency) gets its own banner: a shimmering lime-to-gold double frame with white text and a sweeping glint. It holds the banner for a moment so routine toasts can't bury it.</p>
 <p><img alt="Game over" loading="lazy" width="640" height="480" src="img/guide/game_over.png" /></p>
 <p><strong>Game over</strong> shows salvage earned, the hardpoint signal moving (bright segment = this run), and up to 6 unlock lines: hardpoints in gold, hangar drops in lime, liveries in their rarity colour, proficiency in cyan, then "+N MORE".</p>
-<h2 id="10-controls-toasts-tuning-knobs">10. Controls, toasts, tuning knobs</h2>
+<h2 id="11-controls-toasts-tuning-knobs">11. Controls, toasts, tuning knobs</h2>
 <p><strong>Controls:</strong> drag to fly; fire is automatic. <strong>A</strong> overdrive · <strong>C</strong> bomb · <strong>B</strong> pause. In pause, <strong>C</strong> abandons the run (salvage and drops still count).</p>
-<p><strong>Toast colours:</strong> lime = good, magenta = danger, cyan = route, <strong>gold = epic</strong> (evolutions, ascensions), <strong>shimmering double frame = a blind drop</strong> (livery, hardpoint, proficiency).</p>
+<p><strong>Toast colours:</strong> lime = good, magenta = danger, cyan = route, <strong>gold = epic</strong> (evolutions, ascensions, portals), <strong>shimmering double frame = a blind drop</strong> (livery, hardpoint, proficiency, a new sub-space layer).</p>
 <div class="tbl"><table>
 <thead>
 <tr>
@@ -677,7 +734,7 @@
 <tr>
 <td>Hangar drops</td>
 <td><code>meta.cpp</code> <code>dropCost</code>, <code>dropHangar</code></td>
-<td><code>2000 + 80·n</code>; pool table in section 9</td>
+<td><code>2000 + 80·n</code>; pool table in section 10</td>
 </tr>
 <tr>
 <td>Proficiency</td>
@@ -687,7 +744,7 @@
 <tr>
 <td>Livery drops</td>
 <td><code>meta.cpp</code> <code>finishRun</code>, <code>featLivery</code> calls</td>
-<td>see section 9</td>
+<td>see section 10</td>
 </tr>
 <tr>
 <td>Livery collection</td>
@@ -697,7 +754,17 @@
 <tr>
 <td>Shot budget</td>
 <td><code>weapons.cpp</code> <code>VG_SHOT_BUDGET</code></td>
-<td>84 player shots on screen</td>
+<td>84 player shots on screen (56 in sub-space)</td>
+</tr>
+<tr>
+<td>Sub-space difficulty</td>
+<td><code>Game::subK</code>, used in <code>world.cpp</code> <code>hpScale</code>/<code>intensity</code>, <code>game.cpp</code> <code>enemyShootAt</code>/<code>enemyAI</code>/<code>spawnEnemy</code>, <code>quest.cpp</code> <code>bossStart</code></td>
+<td>see section 9</td>
+</tr>
+<tr>
+<td>Sub-space portals</td>
+<td><code>world.cpp</code> <code>planSector</code> (CK_PORTAL), <code>quest.cpp</code> Q_PORTAL, <code>enterSubspace</code></td>
+<td>depth 5 every other sector; then every 2 sectors after a 2 + L sector gap</td>
 </tr>
 <tr>
 <td>Adaptive detail</td>
@@ -712,7 +779,7 @@
 </tbody>
 </table></div>
 <p><strong>Hearing the SFX:</strong> <code>g++ -std=gnu++11 -O2 -I tools/host/stubs tools/host/sfxtest.cpp src/engine/audio.cpp -o /tmp/sfxtest &amp;&amp; /tmp/sfxtest</code> writes every sound to <code>tools/out/sfx/*.wav</code> and stress-tests the synth.</p>
-<h2 id="11-saves-and-custom-liveries-sd-card">11. Saves and custom liveries (SD card)</h2>
+<h2 id="12-saves-and-custom-liveries-sd-card">12. Saves and custom liveries (SD card)</h2>
 <p>Everything persistent lives in <strong><code>/voidgunner</code></strong> on the SD card:</p>
 <div class="tbl"><table>
 <thead>
@@ -865,7 +932,7 @@ anim = none
 <h3 id="under-the-hood">Under the hood</h3>
 <p>The hull, escort and drone are stored as 4-bit indexed sprites (1.8 KB in all). Each pixel names a slot: outline, 4 hull shades, 3 paint, 3 trim, 3 glow and a hot core. A livery is just colours plus a pattern function that runs in the sprite's own pixel coordinates. The game bakes the current livery into about 7 KB of screen-ready pixels once when you pick it; animated ones re-bake 12 times a second. Livery Studio uses the same maths, so its preview matches the game pixel for pixel.</p>
 <p>From the source tree: <code>tools/host/skinsheet</code> renders any set of liveries to an image, <code>python3 tools/livery_studio/build_studio.py</code> rebuilds the studio after the built-ins change, and the PC harness reads the same folder (<code>VG_SD=path/to/voidgunner</code>; <code>VG_NOSD=1</code> simulates no card).</p>
-<h2 id="12-performance-keeping-it-smooth-when-the-screen-is-full">12. Performance: keeping it smooth when the screen is full</h2>
+<h2 id="13-performance-keeping-it-smooth-when-the-screen-is-full">13. Performance: keeping it smooth when the screen is full</h2>
 <p><strong>Why you see tearing.</strong> The Core2's panel has no tear-effect line wired, so frames can't sync to the panel's refresh. Each frame goes out as six 40-row strips over SPI. A full frame is 153 KB; at 40 MHz that alone takes ~31 ms, so ~30 fps is the ceiling. While the render stays under that, the tear is a thin seam that stays fairly still. When rendering runs longer, the frame rate drops, and the seam crawls and lingers on fast-moving stuff. The fix is keeping render time under the bus time.</p>
 <p>What the build does about it:</p>
 <ol>

@@ -247,6 +247,132 @@ void VgRenderer::drawBackdrop(Surface &sf, const GameSnap &s) {
   if (s.bombFlash > 0) gfx::fillA(sf, 0, sf.y0, SCR_W, sf.h, 0xFFFF, (int)(s.bombFlash * 110));
 }
 
+// ---------------------------------------------------------------- sub-space backdrop
+// Top-down like the rest of the game: a plane of cloud under the ship that swirls harder each
+// layer (domain warping; no mirror folds, no seams), carved into
+// banded wavefronts by ripple rings spreading from drifting sources, with faint aurora curtains
+// drifting over it and a little glint where crests catch the light. Game palette only (teal,
+// cyan, lime, gold, white); colours unlock with depth. Deliberately low intensity.
+// Cheap on purpose: the field is evaluated on a coarse 8 px grid (41 x 31 samples) about ten
+// times a second, and each pixel is an incremental bilinear blend of it with ordered dither.
+static const uint8_t SB_BAY[4] = {0, 2, 3, 1};
+static const float SB_PAL[5][3] = {{0.0f, 0.55f, 0.55f}, {0.25f, 0.85f, 0.95f}, {0.55f, 0.95f, 0.24f}, {1.0f, 0.78f, 0.25f}, {1.f, 1.f, 1.f}};
+static uint8_t s_nz[64 * 64];
+static int8_t s_cos[256];
+#define SB_GS 3               // field grid: 8 px
+#define SB_GW (SCR_W / 8 + 1)
+#define SB_GH (SCR_H / 8 + 1)
+static int16_t s_field[SB_GH][SB_GW][3];   // colour x124 / x252 / x124 (pre-dither 565 units x4)
+static uint32_t s_fieldT = 0xFFFFFFFFu;
+static int s_fieldKey = -1;
+
+static void sbInit() {
+  static bool done = false;
+  if (done) return;
+  done = true;
+  uint32_t h = 0x1234567u;
+  for (int i = 0; i < 64 * 64; i++) { h ^= h << 13; h ^= h >> 17; h ^= h << 5; s_nz[i] = (uint8_t)(h >> 24); }
+  for (int i = 0; i < 256; i++) s_cos[i] = (int8_t)(127.f * cosf(i * 6.2831853f / 256.f));
+}
+// smooth value noise 0..255 (coords in 1/256 cell units, period 64 cells)
+static inline int sbNoise(int x8, int y8) {
+  int xi = (x8 >> 8) & 63, yi = (y8 >> 8) & 63, fx = x8 & 255, fy = y8 & 255;
+  fx = (fx * fx * (768 - 2 * fx)) >> 16; fy = (fy * fy * (768 - 2 * fy)) >> 16;
+  int a = s_nz[yi * 64 + xi], b = s_nz[yi * 64 + ((xi + 1) & 63)];
+  int c = s_nz[((yi + 1) & 63) * 64 + xi], d = s_nz[((yi + 1) & 63) * 64 + ((xi + 1) & 63)];
+  int top = a + (((b - a) * fx) >> 8), bot = c + (((d - c) * fx) >> 8);
+  return top + (((bot - top) * fy) >> 8);
+}
+static inline void sbAdd(float &r, float &g, float &b, int pal, float k) { r += SB_PAL[pal][0] * k; g += SB_PAL[pal][1] * k; b += SB_PAL[pal][2] * k; }
+
+void VgRenderer::drawSubspace(Surface &sf, const GameSnap &s) {
+  sbInit();
+  int L = s.layer;
+  // ---- the coarse field, refreshed ~10x a second (it drifts at a few px/s: steps are invisible)
+  if (t - s_fieldT >= 100u || s_fieldKey != L) {
+    s_fieldT = t; s_fieldKey = L;
+    float T = t * 0.001f, D = s.scroll.dist;
+    int nPal = L >= 5 ? 5 : (L >= 3 ? 4 : (L >= 2 ? 3 : 2));
+    int nRib = 1 + (L < 4 ? L : 4), nMir = 1, nSrc = 1 + (L < 3 ? L : 3);   // (no mirrored curtains: no visible symmetry)
+    float srcX[6], srcY[6];
+    for (int k = 0; k < nSrc; k++) { srcX[k] = 160 + sinf(T * 0.21f + k * 2.1f) * 120.f; srcY[k] = 120 + cosf(T * 0.17f + k * 1.3f) * 90.f; }
+    int tN = (int)(T * 30), ph = (int)(T * 2.2f * 40.7f);   // ripple phase in table steps
+    int warpA = 10 + 9 * (L < 7 ? L : 7);   // swirl, in pixels: harder each layer
+    for (int j = 0; j < SB_GH; j++) {
+      int y = j << SB_GS;
+      float yy = y - D * 0.08f;
+      float ribC[12], ribW[12]; int ribP[12], nr = 0;
+      for (int k = 0; k < nRib; k++) {
+        float cx = 160 + sinf(yy * 0.011f + k * 1.9f + T * 0.3f) * (60 + k * 18) + sinf(yy * 0.027f - T * 0.5f + k) * 20;
+        float w = 12 + 7 * sinf(yy * 0.02f + k);
+        for (int m = 0; m < nMir; m++) { ribC[nr] = m ? 320 - cx : cx; ribW[nr] = w; ribP[nr] = k % nPal; nr++; }
+      }
+      float kb = y / 239.f;
+      for (int i = 0; i < SB_GW; i++) {
+        int x = i << SB_GS;
+        float r = 0.01f, g = 0.035f + 0.03f * kb, b = 0.05f + 0.025f * kb;   // near-black base
+        // A: cloud, domain-warped (no mirrors, no seams): the coordinates are pushed around by a
+        // second noise field, harder and with a second warp octave as the layers deepen
+        int px = x, py = y - (int)(D * 0.07f);
+        int wx = sbNoise(px * 3 + tN, py * 3) - 128, wy = sbNoise(px * 3 + 17000, py * 3 - tN) - 128;
+        px += wx * warpA >> 7; py += wy * warpA >> 7;
+        int n = sbNoise(px * 6 + tN, py * 6 + tN) + sbNoise(px * 14 - tN, py * 14 - tN) / 2;
+        float v = clampf((n - 140) / 230.f, 0, 1);
+        // D: ripple rings (^8 crests), fading with distance from their source
+        float rr = 0;
+        for (int k = 0; k < nSrc; k++) {
+          float dx = x - srcX[k], dy = y - srcY[k], d = sqrtf(dx * dx + dy * dy);
+          float w = 0.5f + s_cos[((int)(d * 4.48f) - ph - k * 40) & 255] * (0.5f / 127.f);
+          w *= w; w *= w; w *= w;
+          float fade = 1.2f - d / 260.f;
+          if (fade > 0) rr = fmaxf(rr, w * (fade > 1.f ? 1.f : fade));
+        }
+        // E: curtains
+        float rib = 0; int rp = 0;
+        for (int k = 0; k < nr; k++) {
+          float dd = fabsf(x - ribC[k]) / (ribW[k] * 2.f);
+          if (dd < 1.f) { float m = (1 - dd) * (1 - dd); if (m > rib) { rib = m; rp = ribP[k]; } }
+        }
+        // the blend: ripples carve the clouds, curtains drift over softly, crests glint
+        float carve = 0.25f + 0.75f * rr;
+        int pc = (int)(v * (nPal - 1) + 0.5f) % 4;
+        sbAdd(r, g, b, pc, v * carve * 0.42f);
+        if (rib > 0) { sbAdd(r, g, b, rp, rib * 0.16f); if (rib > 0.8f) sbAdd(r, g, b, 1, (rib - 0.8f) * 0.25f); }
+        if (rr > 0.8f) sbAdd(r, g, b, 4, (rr - 0.8f) * (0.25f + 0.6f * v));   // highlight on the wavefronts
+        s_field[j][i][0] = (int16_t)fminf(r * 124.f, 124.f);
+        s_field[j][i][1] = (int16_t)fminf(g * 252.f, 252.f);
+        s_field[j][i][2] = (int16_t)fminf(b * 124.f, 124.f);
+      }
+    }
+  }
+  // ---- per pixel: bilinear blend of the field, ordered dither, 2 px at a time
+  for (int y = sf.y0; y < sf.y0 + sf.h; y++) {
+    uint16_t *row = sf.px + (y - sf.y0) * SCR_W;
+    int th0 = SB_BAY[(y & 1) << 1], th1 = SB_BAY[1 | ((y & 1) << 1)];
+    const int GN = 1 << SB_GS, GM = GN - 1, GSH = 2 * SB_GS;
+    int j = y >> SB_GS, fy = y & GM;
+    if (j >= SB_GH - 1) { j = SB_GH - 2; fy = GN; }
+    const int16_t (*A)[3] = s_field[j], (*B)[3] = s_field[j + 1];
+    int col[SB_GW][3];   // this row's column values (x GN), then stepped across each cell
+    for (int i = 0; i < SB_GW; i++)
+      for (int k = 0; k < 3; k++) col[i][k] = A[i][k] * (GN - fy) + B[i][k] * fy;
+    for (int i = 0; i < SB_GW - 1; i++) {
+      int c0 = col[i][0] << SB_GS, c1 = col[i][1] << SB_GS, c2 = col[i][2] << SB_GS;   // x GN^2
+      int d0 = (col[i + 1][0] - col[i][0]) * 2, d1 = (col[i + 1][1] - col[i][1]) * 2, d2 = (col[i + 1][2] - col[i][2]) * 2;
+      uint16_t *px = row + (i << SB_GS);
+      for (int p = 0; p < GN; p += 2) {
+        int R = c0 >> GSH, G = c1 >> GSH, Bv = c2 >> GSH;
+        int R0 = (R + th0) >> 2, G0 = (G + th0) >> 2, B0 = (Bv + th0) >> 2;
+        int R1 = (R + th1) >> 2, G1 = (G + th1) >> 2, B1 = (Bv + th1) >> 2;
+        px[p] = pack565(R0 > 31 ? 31 : R0, G0 > 63 ? 63 : G0, B0 > 31 ? 31 : B0);
+        px[p + 1] = pack565(R1 > 31 ? 31 : R1, G1 > 63 ? 63 : G1, B1 > 31 ? 31 : B1);
+        c0 += d0; c1 += d1; c2 += d2;
+      }
+    }
+  }
+  if (s.bombFlash > 0) gfx::fillA(sf, 0, sf.y0, SCR_W, sf.h, 0xFFFF, (int)(s.bombFlash * 110));
+}
+
 // depth layers: planets (depth 3+), aurora ribbons (4+), void motes (5+)
 void VgRenderer::drawDeepSpace(Surface &sf, const GameSnap &s) {
   if (s.depth >= 2) {
@@ -312,6 +438,7 @@ void VgRenderer::drawStars(Surface &sf, const GameSnap &s) {
     if (twinkle && (i % 3) == 0) br = (int)(br * (0.6f + 0.4f * sinf(t * 0.006f + i * 1.7f)));
     uint16_t c = pack565(br / 2 + 2, br + 4, br);
     if (s.depth >= 3 && (i % 7) == 0) c = (i & 8) ? C_GOLD : tint;
+    if (s.layer && (i % 3) == 0) c = (i & 4) ? C_CYAN : C_LIME;
     if (len > 2.5f) {
       line(sf, (float)x, (float)y - len, (float)x, (float)y, (i % 5 == 0) ? tint : c, 200);
     } else {
@@ -486,6 +613,37 @@ void VgRenderer::drawQuest(Surface &sf, const GameSnap &s) {
           if (p.t > 0.05f) gfx::glow(sf, p.x + ox, p.y + oy, 10 + p.t * 6, 10 + p.t * 6, 0.9f * p.t, 0.25f * p.t, 0.0f);   // heat
           blitSprite(sf, spr, p.x + ox, p.y + oy, 256, p.t > 0.6f && (t / 80) % 2 ? 120 : 0, C_AMBER);
         }
+      }
+      break;
+    }
+    case Q_PORTAL: {
+      // the game's own art: an arc-ringed star. Dormant it hangs dim, its arcs sputtering;
+      // with the anchor in, it blazes and breathes. The anchor is a lime star in a teal ring.
+      const QNode &v = q.nodes[0];
+      float vx = v.x + ox, vy = v.y + oy;
+      bool open = v.state == QS_CUED;
+      if (!open) {
+        bool spark = ((t / 90) % 11) == 0;              // now and then the arcs catch
+        gfx::glow(sf, vx, vy, 30, 30, 0.0f, 0.12f + (spark ? 0.1f : 0.f), 0.13f + (spark ? 0.1f : 0.f));
+        blitSprite(sf, SPR_PORTAL, vx, vy, spark ? 200 : 105);
+        if (q.n > 1 && q.nodes[1].state != QS_DONE) {
+          const QNode &c = q.nodes[1];
+          float cx = c.x + ox, cy = c.y + oy;
+          line(sf, cx, cy, vx, vy, C_TEAL, 70, 3, -phase);   // where it goes
+          gfx::glow(sf, cx, cy, 14, 14, 0.15f, 0.4f + 0.15f * sinf(t * 0.01f), 0.1f);
+          blitSprite(sf, SPR_PORTAL_ANCHOR, cx, cy, 256, (t / 160) % 2 ? 70 : 0, 0xFFFF);
+        }
+      } else {
+        float pulse = 0.5f + 0.5f * sinf(t * 0.008f);
+        gfx::glow(sf, vx, vy, 46, 46, 0.08f, 0.32f + 0.12f * pulse, 0.34f + 0.12f * pulse);
+        bool big = ((t / 140) & 1) != 0;                 // it breathes between two sizes
+        blitSprite(sf, big ? SPR_PORTAL_L : SPR_PORTAL, vx, vy, 256, ((t / 70) % 5) == 0 ? 55 : 0, 0xFFFF);
+        for (int k = 0; k < 6; k++) {                    // motes drawn in toward the centre
+          float a = k * 1.047f + t * 0.003f, rr = 34.f - fmodf(t * 0.02f + k * 5.f, 30.f);
+          plot(sf, (int)(vx + cosf(a) * rr), (int)(vy + sinf(a) * rr), k & 1 ? C_LIME : 0xFFFF, 220);
+        }
+        if (q.progress > 0) progressRing(sf, vx, vy, 32, 24, q.progress, 0xFFFF, C_GREY, 230);   // holding inside: crossing over
+        if (q.resolveT > 11.f && (t / 120) % 2) ringLine(sf, vx, vy, 31, C_GREY, 160);           // about to seal
       }
       break;
     }
@@ -936,8 +1094,8 @@ static std::chrono::steady_clock::time_point s_pt;
 #endif
 void VgRenderer::drawPlay(Surface &sf, const GameSnap &s) {
   RP_BEGIN();
-  drawBackdrop(sf, s); RP(0);
-  drawDeepSpace(sf, s); RP(1);
+  if (s.layer) { drawSubspace(sf, s); RP(0); }
+  else { drawBackdrop(sf, s); RP(0); drawDeepSpace(sf, s); RP(1); }
   drawStars(sf, s); RP(2);
   drawHaven(sf, s); RP(3);
   drawSetPiece(sf, s); RP(4);
@@ -958,7 +1116,9 @@ void VgRenderer::drawPlay(Surface &sf, const GameSnap &s) {
   drawShip(sf, s); RP(12);
   for (int i = 0; i < s.nProj; i++) {   // enemy fire above everything so it always reads
     const Projectile &p = s.projs[i];
-    if (p.owner == PO_ENEMY) blitSprite(sf, p.spr, p.x + ox, p.y + oy);
+    if (p.owner != PO_ENEMY) continue;
+    if (s.layer) gfx::circle(sf, p.x + ox, p.y + oy, p.r + 3, C_DARK, 170);   // a dark halo against sub-space colour
+    blitSprite(sf, p.spr, p.x + ox, p.y + oy);
   }
   RP(13);
   // void lances: dashed magenta warning, then a white-hot beam
@@ -1013,7 +1173,8 @@ void VgRenderer::drawTitle(Surface &sf, const GameSnap &s) {
   gfx::text(sf, F_TITLE, 160, 34, "VOIDGUNNER", C_LIME, 1);
   gfx::text(sf, F_SMALL, 160, 64, "Basalt Softworks", C_TEAL, 1);
   char buf[48];
-  snprintf(buf, sizeof(buf), "BEST %lu", (unsigned long)(s.prof.bestScore > s.hiScore ? s.prof.bestScore : s.hiScore));
+  if (s.prof.bestLayer) snprintf(buf, sizeof(buf), "BEST %lu   SUB-SPACE %u", (unsigned long)(s.prof.bestScore > s.hiScore ? s.prof.bestScore : s.hiScore), s.prof.bestLayer);
+  else snprintf(buf, sizeof(buf), "BEST %lu", (unsigned long)(s.prof.bestScore > s.hiScore ? s.prof.bestScore : s.hiScore));
   gfx::text(sf, F_SMALL, 160, 80, buf, C_DIM, 1);
   bool blink = (t / 600) % 2;
   pill(sf, 24, 186, 124, 30, "LAUNCH", C_LIME, blink);
@@ -1135,8 +1296,9 @@ void VgRenderer::drawOver(Surface &sf, const GameSnap &s) {
   gfx::text(sf, F_TITLE, 160, 26, "HULL LOST", C_LIME, 1);
   snprintf(buf, sizeof(buf), "%lu", (unsigned long)s.score);
   gfx::text(sf, F_UI, 160, 58, buf, C_ICE, 1);
-  snprintf(buf, sizeof(buf), "SECTOR %u   PILOT LV %u   KILLS %lu", s.stats.sectors, s.ship.level, (unsigned long)s.stats.kills);
-  gfx::text(sf, F_SMALL, 160, 80, buf, C_DIM, 1);
+  if (s.layer) snprintf(buf, sizeof(buf), "SUB-SPACE %u   SECTOR %u   PILOT LV %u", s.layer, s.stats.sectors, s.ship.level);
+  else snprintf(buf, sizeof(buf), "SECTOR %u   PILOT LV %u   KILLS %lu", s.stats.sectors, s.ship.level, (unsigned long)s.stats.kills);
+  gfx::text(sf, F_SMALL, 160, 80, buf, s.layer ? C_CYAN : C_DIM, 1);
   snprintf(buf, sizeof(buf), "SALVAGE +%lu", (unsigned long)s.award.salvage);
   gfx::text(sf, F_UI, 160, 96, buf, C_TEAL, 1);
   if (s.prof.sockets < VG_HP_SLOTS || s.award.signalFrom < 1.f) {

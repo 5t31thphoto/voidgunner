@@ -180,7 +180,7 @@ enum WorldTag : uint8_t {
 enum ChunkKind : uint8_t {
   CK_COMBAT = 0, CK_FIELD, CK_RELAY, CK_GATES,
   CK_DEFEND, CK_SALVAGE, CK_JUMPSTART, CK_TOW,
-  CK_MINIBOSS, CK_BOSS, CK_FORK, CK_VAULT, CK_ARC, CK_COUNT
+  CK_MINIBOSS, CK_BOSS, CK_FORK, CK_VAULT, CK_ARC, CK_PORTAL, CK_COUNT
 };
 enum IntensityPhase : uint8_t { IP_BUILD = 0, IP_PEAK, IP_RELIEF };
 
@@ -200,11 +200,15 @@ struct Director {
   float iT = 0;
   uint8_t arcStep = 0;                 // The Plum Armada, 0..4
   uint8_t bossCount[2];                // how many times each boss has come round (its generation)
+  // SUB-SPACE: the prestige realm behind the portal. 0 = normal space; 1, 2, 3... = ever deeper layers.
+  // Harder by design (medium difficulty, not the main game's power fantasy) and endless.
+  uint8_t layer = 0;
+  uint16_t layerSector = 0;            // sector at which the current layer was entered
 };
 
 // ---------------------------------------------------------------- quests
-enum QuestKind : uint8_t { Q_NONE = 0, Q_RELAY, Q_GATES, Q_DEFEND, Q_SALVAGE, Q_JUMPSTART, Q_TOW, Q_FORK, Q_BOSS, Q_COURIER };
-enum QNodeType : uint8_t { QN_RELAY = 0, QN_GATE, QN_CELL, QN_POD, QN_RECEPT, QN_BEACON, QN_CACHE, QN_WELD, QN_VORTEX };
+enum QuestKind : uint8_t { Q_NONE = 0, Q_RELAY, Q_GATES, Q_DEFEND, Q_SALVAGE, Q_JUMPSTART, Q_TOW, Q_FORK, Q_BOSS, Q_COURIER, Q_PORTAL };
+enum QNodeType : uint8_t { QN_RELAY = 0, QN_GATE, QN_CELL, QN_POD, QN_RECEPT, QN_BEACON, QN_CACHE, QN_WELD, QN_VORTEX, QN_PORTAL };
 enum QState : uint8_t { QS_IDLE = 0, QS_CUED, QS_DONE, QS_FAILED };
 enum Outcome : uint8_t { OUT_NONE = 0, OUT_SUCCESS, OUT_FAILED };
 
@@ -272,6 +276,8 @@ struct Profile {
   uint16_t bestSector = 0, bestLevel = 0, bosses = 0, freighters = 0, dataCards = 0, sets = 0, runs = 0, pilots = 0;
   uint8_t arcDone = 0, pad1[3] = {};
   // ---- append new fields below this line ----
+  uint8_t bestLayer = 0, pad3[3] = {};             // deepest sub-space layer ever reached
+  uint32_t subspaceSec = 0;                        // total seconds flown in sub-space
 };
 
 enum AwardKind : uint8_t { AW_HANGAR = 0, AW_HARDPOINT, AW_PROF, AW_LIVERY };
@@ -311,8 +317,8 @@ struct GameSnap {
   uint8_t bossGen = 0;
   float bossRing = 0;        // rotating shield ring angle (gen 3+), <0 = none
   ScrollCtl scroll;
-  uint8_t biome = 0, nextBiome = 0, depth = 0;
-  uint16_t sector = 0;
+  uint8_t biome = 0, nextBiome = 0, depth = 0, layer = 0;
+  uint16_t sector = 0, layerSector = 0;
   int16_t tags[TAG_COUNT];
   GameStats stats;
   float shake = 0, bombFlash = 0;
@@ -438,6 +444,10 @@ class Game {
   void callAllies();
   float intensity() const;
   float hpScale() const;
+  // sub-space: k(base, per) = base + per * layer inside sub-space, 1 outside (normal space untouched)
+  float subK(float base, float per) const { return dir.layer ? base + per * dir.layer : 1.f; }
+  void enterSubspace();
+  float subSalvage = 0;                            // bonus salvage earned in sub-space this run
   // quest.cpp
   void questStart(uint8_t kind);
   void questStep(float dt);

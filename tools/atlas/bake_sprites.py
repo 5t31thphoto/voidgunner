@@ -43,6 +43,7 @@ REQUIRED = [
     "rock_0", "rock_1", "rock_2", "rock_s", "turret_a", "turret_b", "mine_a", "mine_hot",
     "scrap_0", "scrap_1", "scrap_2", "relay_off", "relay_cue", "relay_on",
     "recept_off", "recept_on", "gate_l", "gate_r", "vortex_t", "vortex_p",
+    "portal", "portal_l", "portal_anchor",
     "siren_g", "siren_r", "siren_p", "core_cell", "cargo_pod", "cargo_hot", "cargo_burn",
     "drone_salv", "escort_a", "freighter", "freighter_d", "freighter_f", "freighter_w", "wreck",
     "flash_g", "flash_c", "node_core",

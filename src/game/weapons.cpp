@@ -14,8 +14,10 @@ static int idmg(float v) { int d = (int)(v + 0.5f); return d < 1 ? 1 : d; }
 #define VG_SHOT_BUDGET 84
 int Game::shootPlayer(uint16_t spr, float x, float y, float angDeg, float spd, int dmg, float r, float life, uint8_t flags) {
   bool fused = false;
-  if (playerShots >= VG_SHOT_BUDGET) {
-    fuseAcc += (float)VG_SHOT_BUDGET / (float)(playerShots + 1);
+  // sub-space runs a leaner budget: more enemy fire needs the room (and the frame time)
+  int budget = dir.layer ? VG_SHOT_BUDGET * 2 / 3 : VG_SHOT_BUDGET;
+  if (playerShots >= budget) {
+    fuseAcc += (float)budget / (float)(playerShots + 1);
     if (fuseAcc < 1.f) { fuseBank += dmg; if (fuseBank > 20000) fuseBank = 20000; return -1; }
     fuseAcc -= 1.f;
     dmg += (int)fuseBank; fuseBank = 0;

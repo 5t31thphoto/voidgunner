@@ -99,7 +99,7 @@ void Game::applyLoadout() {
   runFlightStart = prof.flightSec;
   metaRng.s = 0x9E3779B9u ^ (prof.flightSec * 2654435761u) ^ ((uint32_t)prof.runs << 16) ^ prof.salvageTotal;
   if (!metaRng.s) metaRng.s = 1;
-  flightAcc = 0; profAcc = 0;
+  flightAcc = 0; profAcc = 0; subSalvage = 0;
 }
 
 // ---------------------------------------------------------------- awards (game-over list)
@@ -202,6 +202,7 @@ void Game::stepMeta(float dt) {
   while (flightAcc >= 1.f) {
     flightAcc -= 1.f;
     prof.flightSec++;
+    if (dir.layer) prof.subspaceSec++;
     profileDirty = true;
     if (prof.sockets < VG_HP_SLOTS && prof.flightSec >= signalSec(prof.sockets)) {
       prof.sockets++;
@@ -213,6 +214,8 @@ void Game::stepMeta(float dt) {
       saveUrgent = true;
     }
   }
+  // sub-space pays a salvage bonus on top of flight time: half again, plus a quarter per layer
+  if (dir.layer) subSalvage += dt * (0.5f + 0.25f * dir.layer);
   // time equipped: one proficiency point every 3 s for each module type aboard
   profAcc += dt;
   if (profAcc >= 3.f) {
@@ -246,7 +249,7 @@ void Game::gainProf(uint8_t m, uint32_t xp) {
 void Game::finishRun() {
   uint32_t secs = prof.flightSec - runFlightStart;
   uint32_t salvage = secs + stats.sectors * 15u + stats.bosses * 60u + stats.questsWon * 10u + stats.data * 20u +
-                     stats.pilots * 10u + ship.level * 5u;
+                     stats.pilots * 10u + ship.level * 5u + (uint32_t)subSalvage;
   award.salvage = salvage;
   award.signalTo = signalFrac();
   prof.salvage += salvage; prof.salvageTotal += salvage;

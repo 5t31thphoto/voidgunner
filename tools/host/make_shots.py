@@ -6,20 +6,22 @@ F = sys.argv[1] if len(sys.argv) > 1 else "/tmp/vg_shots"
 os.makedirs("website/img", exist_ok=True); os.makedirs("docs/guide_img", exist_ok=True)
 def shot(t):
     if t in ("title", "hangar"): return Image.open(f"{F}/demo/{t}.ppm").convert("RGB")
-    if t == "over": return Image.open(f"{F}/over.ppm").convert("RGB")   # first game-over summary
+    if t == "over": return Image.open(f"{F}/late/over.ppm" if os.path.exists(f"{F}/late/over.ppm") else f"{F}/over.ppm").convert("RGB")
+    if t.startswith("L"): return Image.open(f"{F}/late/shot_{t[1:]}.ppm").convert("RGB")   # late-game run
     return Image.open(f"{F}/shot_{t}.ppm").convert("RGB")
 def big(im, k=2): return im.resize((im.size[0] * k, im.size[1] * k), Image.NEAREST)
 WEB = {"title": "title", "hangar": "hangar", "52.0": "defend", "365.0": "warpgate", "91.0": "fork",
-       "610.0": "salvage", "800.0": "flagship", "1730.0": "leviathan", "1600.0": "seraph"}
+       "610.0": "salvage", "800.0": "flagship", "L2185.0": "leviathan", "L1770.0": "seraph"}
 for t, n in WEB.items(): big(shot(t)).save(f"website/img/screen_{n}.png", optimize=True)
 GUIDE = {"title": "title", "hangar": "hangar", "19.5": "relay", "52.0": "defend", "91.0": "fork", "92.8": "warp",
          "119.0": "gates", "150.0": "tow", "196.0": "leviathan_g1", "238.0": "courier", "365.0": "jumpstart",
          "380.8": "evolution", "610.0": "salvage", "800.0": "flagship", "1044.8": "courier_drop", "1076.0": "leviathan_g2",
-         "1250.0": "tier_halo", "1892.0": "core_overload", "1730.0": "leviathan_g4", "1600.0": "tier_seraph",
-         "1790.0": "depth5_lance", "1500.0": "citadel_deep", "over": "game_over"}
+         "1250.0": "tier_halo", "L2055.6": "core_overload", "L2185.0": "leviathan_g4", "L1770.0": "tier_seraph",
+         "L2000.0": "depth5_lance", "L1705.0": "citadel_deep", "over": "game_over"}
 for t, n in GUIDE.items(): big(shot(t)).save(f"docs/guide_img/{n}.png", optimize=True)
-for t, n in [("380.8", "ship_modules"), ("1600.0", "ship_seraph"), ("1890.5", "ship_damaged")]:
-    x, y = [int(v) for v in open(f"{F}/shot_{t}.txt").read().split()]
+for t, n in [("380.8", "ship_modules"), ("L1770.0", "ship_seraph"), ("L2054.0", "ship_damaged")]:
+    tf = f"{F}/late/shot_{t[1:]}.txt" if t.startswith("L") else f"{F}/shot_{t}.txt"
+    x, y = [int(float(v)) for v in open(tf).read().split()]
     big(shot(t).crop((x - 48, y - 34, x + 48, y + 30)), 3).save(f"docs/guide_img/{n}.png")
 S = "assets/sprites"
 groups = [("YOURS  -  lime + teal: collect it, protect it, fly it", (135, 240, 60),
@@ -44,4 +46,11 @@ for title, col, ims in rows:
         L.paste(b, (x, y + (mh - b.size[1]) // 2), b); x += b.size[0] + 12
     y += mh + 18
 L.save("docs/guide_img/friend_foe.png")
+# sub-space
+def sub(d, t): return Image.open(f"{F}/{d}/shot_{t}.ppm").convert("RGB")
+big(sub("portal_tow", "1579.8")).save("docs/guide_img/portal_tow.png", optimize=True)
+big(sub("portal_open", "1589.0")).save("docs/guide_img/portal_open.png", optimize=True)
+row = Image.new("RGB", (3 * 320 + 2 * 6, 240), (16, 18, 22))
+for i, L in enumerate((1, 3, 6)): row.paste(sub("sub_l%d" % L, "803.5"), (i * 326, 0))
+big(row).save("docs/guide_img/subspace_layers.png", optimize=True)
 print("website/img:", len(WEB), " docs/guide_img:", len(GUIDE) + 4)

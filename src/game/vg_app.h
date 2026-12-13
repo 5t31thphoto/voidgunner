@@ -74,6 +74,7 @@ class VgRenderer {
   void buildNebula(const GameSnap &s);
   void drawBackdrop(Surface &sf, const GameSnap &s);
   void drawDeepSpace(Surface &sf, const GameSnap &s);
+  void drawSubspace(Surface &sf, const GameSnap &s);   // the psychedelic backdrop of sub-space
   void drawStars(Surface &sf, const GameSnap &s);
   void drawHaven(Surface &sf, const GameSnap &s);
   void drawSetPiece(Surface &sf, const GameSnap &s);

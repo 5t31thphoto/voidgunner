@@ -4,21 +4,23 @@
 #include <stdio.h>
 
 static const char *CK_NAME[CK_COUNT] = {"combat", "field", "relay", "gates", "defend", "salvage",
-                                        "jumpstart", "tow", "miniboss", "boss", "fork", "vault", "arc"};
+                                        "jumpstart", "tow", "miniboss", "boss", "fork", "vault", "arc", "portal"};
 static const char *DEPTH_NAME[6] = {"NEAR SPACE", "THE DRIFTLANDS", "NEBULA BELT", "THE DEEP", "VOID SHALLOWS", "VOID HEART"};
 
 // enemy toughness out from Haven: gentle early, steep in the deep (the player out-scales it anyway)
 float Game::hpScale() const {
   float s = (float)dir.sector;
-  return 1.f + 0.16f * s + 0.012f * s * s;
+  // sub-space has a floor of its own: deeper layers are tough however early you dive in
+  if (dir.layer) s = fmaxf(s, 16.f + 4.f * dir.layer);
+  return (1.f + 0.16f * s + 0.012f * s * s) * subK(1.6f, 0.4f);
 }
 
 // intensity director: build -> peak -> relief, so the run breathes
 float Game::intensity() const {
   switch (dir.iphase) {
-    case IP_BUILD: return 0.8f + 0.45f * clampf(dir.iT / 28.f, 0, 1);
-    case IP_PEAK: return 1.6f;
-    default: return 0.45f;
+    case IP_BUILD: return (0.8f + 0.45f * clampf(dir.iT / 28.f, 0, 1)) * subK(1.25f, 0.08f);
+    case IP_PEAK: return 1.6f * subK(1.2f, 0.06f);
+    default: return 0.45f * subK(1.4f, 0.1f);   // sub-space relief is shorter on breath
   }
 }
 static const char *BI_NAME[BI_COUNT] = {"drift", "plum", "hive"};
@@ -140,6 +142,12 @@ void Game::planSector() {
   float wl[4]; for (int i = 0; i < 4; i++) wl[i] = wLate[i] * (late[i] == m ? 0.3f : 1.f);
   dir.queue[dir.qLen++] = pickWeighted(late, wl, 4);
   if (dir.sector % 2 == 1) dir.queue[dir.qLen++] = CK_BOSS;
+  // the sub-space portal: an optional way into sub-space (out in the Void Shallows), then ever deeper
+  // (each deeper portal takes longer to turn up: 3 sectors into layer 1, 4 into layer 2, ...)
+  int inLayer = dir.sector - dir.layerSector, gap = 2 + dir.layer;
+  bool portal = dir.layer == 0 ? (dir.depth >= 4 && dir.sector % 2 == 0)
+                             : (inLayer >= gap && (inLayer - gap) % 2 == 0);
+  if (portal) dir.queue[dir.qLen++] = CK_PORTAL;
   dir.queue[dir.qLen++] = CK_FORK;
 
   char line[100]; int k = 0;
@@ -172,6 +180,7 @@ void Game::startChunk(uint8_t ck) {
     case CK_JUMPSTART: questStart(Q_JUMPSTART); dir.chunkBusy = true; break;
     case CK_TOW: questStart(Q_TOW); dir.chunkBusy = true; break;
     case CK_FORK: questStart(Q_FORK); dir.chunkBusy = true; break;
+    case CK_PORTAL: questStart(Q_PORTAL); dir.chunkBusy = true; break;
     case CK_BOSS: {
       EnemyKind k = dir.biome == BI_HIVE ? EK_BOSS1 : dir.biome == BI_PLUM ? EK_BOSS2 : ((dir.sector / 2) % 2 ? EK_BOSS2 : EK_BOSS1);
       bossStart(k);

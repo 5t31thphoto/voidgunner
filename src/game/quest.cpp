@@ -6,7 +6,7 @@
 #include "../engine/audio.h"
 #include <stdio.h>
 
-static const char *Q_NAME[] = {"none", "relay", "gates", "defend", "salvage", "jumpstart", "tow", "fork", "boss", "courier"};
+static const char *Q_NAME[] = {"none", "relay", "gates", "defend", "salvage", "jumpstart", "tow", "fork", "boss", "courier", "portal"};
 
 int Game::addNode(uint8_t type, float x, float y, float r) {
   if (quest.n >= VG_MAX_QNODE) return -1;
@@ -112,6 +112,17 @@ void Game::questStart(uint8_t kind) {
       beginApproach(30);
       break;
     }
+    case Q_PORTAL: {
+      // a dormant sub-space portal drifts past; tow the anchor into its frame to open it (optional)
+      float rx = rng.range(100, 220);
+      addNode(QN_PORTAL, rx, -40, 24);
+      int c = addNode(QN_CELL, rx < 160 ? 286.f : 34.f, 236, 7);   // the anchor rises in from a low corner
+      if (c >= 0) { quest.nodes[c].vy = -50.f; quest.nodes[c].aux = 1; }
+      quest.window = 0; quest.aux = 0;
+      toast(dir.layer ? "DEEPER PORTAL: TOW ANCHOR IN" : "SUB-SPACE PORTAL: TOW ANCHOR", TC_EPIC, 3.0f);
+      sound(S_ARC, 0.5f);
+      break;
+    }
     case Q_FORK: {
       // two physical routes; colours signpost the biome behind each vortex
       float w[BI_COUNT] = {1.f + dir.tags[TAG_CONVOY_SAVED] * 0.3f,
@@ -144,7 +155,7 @@ void Game::questResolve(uint8_t outcome) {
   if (quest.result != OUT_NONE) return;
   quest.result = outcome; quest.resolveT = 0; quest.flash = 1.f;
   bool ok = outcome == OUT_SUCCESS;
-  if (quest.kind != Q_FORK) { if (ok) stats.questsWon++; else stats.questsLost++; }
+  if (quest.kind != Q_FORK && quest.kind != Q_PORTAL) { if (ok) stats.questsWon++; else stats.questsLost++; }
   float cx = (sp.active || quest.kind == Q_BOSS) ? sp.x : 160, cy = (sp.active || quest.kind == Q_BOSS) ? sp.y : 80;
   switch (quest.kind) {
     case Q_RELAY:
@@ -230,6 +241,9 @@ void Game::questResolve(uint8_t outcome) {
     case Q_COURIER:
       if (!ok) sound(S_DRAIN, 0.5f);
       break;
+    case Q_PORTAL:
+      if (ok) { sound(S_JINGLE_BIG, 0.6f); rumble(0.6f); shake = 0.6f; }
+      break;
     case Q_BOSS:
       if (ok) {
         stats.bosses++;
@@ -248,10 +262,11 @@ void Game::questResolve(uint8_t outcome) {
   ship.towing = -1;
   if (quest.arc) { if (ok) arcAdvance(); else toast("ARMADA: TRY AGAIN NEXT SECTOR", TC_DANGER, 2.4f); }
   {
-    static const char *WIN[] = {"", "CACHE OPEN", "GATE ACE", "FREIGHTER SAVED", "HULL SALVAGED", "GATE LIT - FLY IN!", "DELIVERED", "", "", "COURIER DOWN"};
-    static const char *LOSE[] = {"", "ALARM TRIPPED", "", "FREIGHTER LOST", "DRONE LOST", "GATE COLLAPSED", "POD LOST", "", "", "COURIER ESCAPED"};
+    static const char *WIN[] = {"", "CACHE OPEN", "GATE ACE", "FREIGHTER SAVED", "HULL SALVAGED", "GATE LIT - FLY IN!", "DELIVERED", "", "", "COURIER DOWN", "PORTAL OPEN - FLY IN!"};
+    static const char *LOSE[] = {"", "ALARM TRIPPED", "", "FREIGHTER LOST", "DRONE LOST", "GATE COLLAPSED", "POD LOST", "", "", "COURIER ESCAPED", "THE PORTAL FADES"};
     const char *m = ok ? WIN[quest.kind] : LOSE[quest.kind];
-    if (m[0]) toast(m, ok ? TC_GOOD : TC_DANGER, 2.0f);
+    if (quest.kind == Q_PORTAL) toast(m, ok ? TC_EPIC : TC_ROUTE, 2.4f);
+    else if (m[0]) toast(m, ok ? TC_GOOD : TC_DANGER, 2.0f);
   }
   log("quest %s: %s  tags plum=%d bio=%d saved=%d lost=%d relay=%d salv=%d ace=%d", Q_NAME[quest.kind],
       ok ? "SUCCESS" : "FAILED", dir.tags[0], dir.tags[1], dir.tags[2], dir.tags[3], dir.tags[4], dir.tags[5], dir.tags[6]);
@@ -288,6 +303,25 @@ void Game::questStep(float dt) {
       }
       done = q.resolveT > 9.f;
       if (done) releaseLock();
+    }
+    if (q.kind == Q_PORTAL && q.result == OUT_SUCCESS) {
+      // the open portal hangs high on screen for a while. Entering is a choice: hold the ship
+      // inside it for 0.7 s (it never drifts down onto you). Leave it and it seals.
+      QNode &v = q.nodes[0];
+      v.y += (70.f - v.y) * fminf(1.f, dt * 2.f) - scroll.speed * dt;
+      bool inside = ship.alive && sqr(ship.x - v.x) + sqr(ship.y - v.y) < sqr(v.r + 2);
+      if (!inside) q.aux = 1;                         // you've let go of it: from now on, entering is a choice
+      bool settled = fabsf(v.y - 70.f) < 12.f;
+      q.window = (inside && q.aux && settled) ? q.window + dt : fmaxf(0.f, q.window - dt * 2.f);   // dwell
+      q.progress = clampf(q.window / 0.7f, 0, 1);
+      if (q.window >= 0.7f) {
+        q.active = false; dir.chunkBusy = false;
+        dir.qPos = (uint8_t)(dir.qLen - 1);   // the fork is behind us
+        enterSubspace();
+        return;
+      }
+      done = q.resolveT > 14.f;
+      if (done) toast("THE PORTAL SEALS", TC_ROUTE, 2.0f);
     }
     if (q.kind == Q_BOSS) done = q.resolveT > 2.6f;
     if (done) { q.active = false; dir.chunkBusy = false; }
@@ -510,6 +544,36 @@ void Game::questStep(float dt) {
       } else if (q.timer > q.window) questResolve(OUT_FAILED);
       break;
     }
+    case Q_PORTAL: {
+      QNode &v = q.nodes[0];
+      // the frame crawls past (scroll eased), the anchor stays on screen until it is used
+      if (v.y > -10.f && v.y < 200.f) scroll.speed = fminf(scroll.speed, scroll.base * 0.3f);
+      q.timer += dt;
+      if (q.n > 1) {
+        QNode &c = q.nodes[1];
+        if (ship.towing != 1) {
+          c.y -= scroll.speed * dt;               // the anchor hangs in place instead of scrolling away
+          if (c.y < 150.f) c.vy = fmaxf(c.vy, 0.f);
+          c.x = clampf(c.x, 14, 306); c.y = clampf(c.y, 30, 236);
+        }
+        q.progress = clampf(1.f - (sqrtf(sqr(c.x - v.x) + sqr(c.y - v.y)) - v.r) / 180.f, 0, 1);
+        if (c.state != QS_DONE && v.y > 30.f && sqr(c.x - v.x) + sqr(c.y - v.y) < sqr(v.r + 4)) {
+          c.state = QS_DONE; v.state = QS_CUED; c.x = v.x; c.y = v.y;
+          if (ship.towing == 1) ship.towing = -1;
+          spawnVfx(v.x, v.y, VFX_RING, 40, 0, 0, 0);
+          spawnVfx(v.x, v.y, VFX_FLASH, 16, 0, 0, 1);
+          questResolve(OUT_SUCCESS);
+          log("sub-space portal open (layer %d -> %d)", dir.layer, dir.layer + 1);
+          break;
+        }
+      }
+      if (dir.spawnT <= 0) {   // something on the other side has noticed
+        dir.spawnT = 4.5f;
+        raid(*this, rng, 2, dir.biome == BI_HIVE ? EK_SPIDER : EK_SCOUT);
+      }
+      if (v.y > 250.f) questResolve(OUT_FAILED);
+      break;
+    }
     case Q_COURIER: {
       bool alive = false;
       for (int i = 0; i < VG_MAX_ENEMY; i++) if (enemies[i].alive && enemies[i].courier) alive = true;
@@ -536,6 +600,39 @@ void Game::questStep(float dt) {
     }
     default: break;
   }
+}
+
+// ---------------------------------------------------------------- sub-space
+void Game::enterSubspace() {
+  dir.layer++;
+  dir.layerSector = dir.sector;
+  // portal transit merges the volley: pairs of player shots fuse into one heavier shot, and the
+  // shot budget shrinks for sub-space (see shootPlayer). Nobody notices; the frame rate does.
+  int keep = -1;
+  for (int i = 0; i < VG_MAX_PROJ; i++) {
+    Projectile &p = projs[i];
+    if (!p.alive) continue;
+    if (p.owner == PO_ENEMY) { p.alive = false; continue; }   // nothing hostile follows you through
+    if (keep < 0) { keep = i; continue; }
+    projs[keep].damage = (int16_t)fminf((float)projs[keep].damage + p.damage, 30000.f);
+    p.alive = false; keep = -1;
+  }
+  fuseBank = 0; fuseAcc = 0;
+  for (int i = 0; i < VG_MAX_ENEMY; i++) if (enemies[i].alive && enemies[i].kind < EK_BOSS1) enemies[i].alive = false;
+  uint8_t nb = (uint8_t)(rng.next() % BI_COUNT);
+  scroll.state = SC_WARP; scroll.t = 0;
+  dir.pendingBiome = nb;
+  sound(S_WARP, 0.8f); sound(S_NOVA, 0.5f);
+  rumble(0.9f); shake = 1.f;
+  releaseLock();
+  char b[30];
+  bool first = dir.layer > prof.bestLayer;
+  if (first) { prof.bestLayer = dir.layer; profileDirty = true; }
+  snprintf(b, sizeof(b), first ? "NEW DEPTH: SUB-SPACE %d" : "SUB-SPACE LAYER %d", dir.layer);
+  toast(b, first ? TC_DROP : TC_EPIC, 3.4f);
+  if (first) { snprintf(b, sizeof(b), "REACHED SUB-SPACE %d", dir.layer); addAward(b, AW_HARDPOINT); }
+  featLivery(first ? 1.f : 0.25f);
+  log("SUB-SPACE layer %d (sector %d, power %.1f)", dir.layer, dir.sector, playerPower());
 }
 
 // ---------------------------------------------------------------- tractor tether
@@ -661,7 +758,7 @@ void Game::bossStart(EnemyKind k, uint8_t extraGen) {
   uint8_t &cnt = dir.bossCount[k == EK_BOSS1 ? 0 : 1];
   if (cnt < 250) cnt++;
   bossGen = (uint8_t)(cnt + extraGen);
-  float scale = (1.f + playerPower() * 0.3f) * (1.f + (bossGen - 1) * 0.22f);
+  float scale = (1.f + playerPower() * 0.3f) * (1.f + (bossGen - 1) * 0.22f) * subK(1.4f, 0.3f);
   if (k == EK_BOSS1) {
     // Mantis Leviathan: six gun-arms clamp a shielded core
     static const int8_t A[6][2] = {{-27, -29}, {27, -29}, {-37, 1}, {37, 1}, {-30, 17}, {30, 17}};
@@ -669,9 +766,9 @@ void Game::bossStart(EnemyKind k, uint8_t extraGen) {
       BossPart &p = parts[nParts++];
       p = BossPart();
       p.alive = true; p.ox = A[a][0]; p.oy = A[a][1]; p.r = 8;
-      p.hp = p.maxHp = (int16_t)((16 + sec * 3) * scale); p.fireCD = 1.f + a * 0.3f;
+      p.hp = p.maxHp = (int16_t)fminf((16 + sec * 3) * scale, 30000.f); p.fireCD = 1.f + a * 0.3f;
     }
-    b.hp = b.maxHp = (int16_t)((80 + sec * 10) * scale);
+    b.hp = b.maxHp = (int16_t)fminf((80 + sec * 10) * scale, 30000.f);
   } else {
     // Plum Citadel: four turret pods guard the reactor tanks
     static const int8_t A[4][2] = {{-34, -9}, {34, -9}, {-24, 13}, {24, 13}};
@@ -679,9 +776,9 @@ void Game::bossStart(EnemyKind k, uint8_t extraGen) {
       BossPart &p = parts[nParts++];
       p = BossPart();
       p.alive = true; p.ox = A[a][0]; p.oy = A[a][1]; p.r = 9;
-      p.hp = p.maxHp = (int16_t)((22 + sec * 3) * scale); p.fireCD = 1.2f + a * 0.4f;
+      p.hp = p.maxHp = (int16_t)fminf((22 + sec * 3) * scale, 30000.f); p.fireCD = 1.2f + a * 0.4f;
     }
-    b.hp = b.maxHp = (int16_t)((100 + sec * 10) * scale);
+    b.hp = b.maxHp = (int16_t)fminf((100 + sec * 10) * scale, 30000.f);
   }
   int partHp = parts[0].maxHp;
   if (bossGen >= 2) {   // orbiting satellite turrets
